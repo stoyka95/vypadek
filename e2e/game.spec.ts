@@ -1,0 +1,207 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const id = (p: Page, t: string) => p.getByTestId(t);
+const phase = (p: Page) => id(p, 'console').getAttribute('data-phase');
+
+test.beforeEach(async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  (page as Page & { errors?: string[] }).errors = errors;
+});
+test.afterEach(async ({ page }) => { expect((page as Page & { errors?: string[] }).errors).toEqual([]); });
+
+async function start(page: Page, seed: number, opts: { humans?: number[]; overseer?: boolean; players?: number } = {}) {
+  await page.goto(`/?seed=${seed}`);
+  if (opts.players === 4) await id(page, 'add').click();
+  if (opts.players === 2) await id(page, 'remove-2').click();
+  for (const h of opts.humans ?? []) await id(page, `control-${h}`).selectOption('human');
+  if (opts.overseer) await id(page, 'overseer').check();
+  await id(page, 'start').click();
+  await expect(id(page, 'console')).toBeVisible();
+  await id(page, 'speed').click();
+  await id(page, 'speed').click();
+}
+/** Počká, až je na tahu člověk a nic neběží. */
+async function ready(page: Page) {
+  await expect.poll(async () => (await id(page, 'end').isVisible()) || !(await page.getByText(/Bot rozhoduje|Probíhá tah|Kostky hledají/).isVisible()), { timeout: 30_000 }).toBe(true);
+}
+/** Odehraje jedno rozhodnutí člověka. Vrací false, když hra skončila. */
+async function decide(page: Page, prefer: 'shaft' | 'archive' | 'main'): Promise<boolean> {
+  await ready(page);
+  if (await id(page, 'end').isVisible()) return false;
+  const tryClick = async (t: string) => {
+    const b = id(page, t);
+    if (!(await b.isVisible()) || !(await b.isEnabled())) return false;
+    await b.click();
+    return true;
+  };
+  switch (await phase(page)) {
+    case 'roll': await id(page, 'roll').click(); break;
+    case 'assign': if (!(await tryClick('assign-1'))) await id(page, 'assign-0').click(); break;
+    case 'branch': if (!(await tryClick(`branch-${prefer}`))) await id(page, 'branch-main').click(); break;
+    case 'interference': await id(page, 'pay').click(); break;
+    case 'terminal': if (!(await tryClick('option-A'))) await id(page, 'option-B').click(); break;
+    case 'action': if (!(await tryClick('module-servo'))) await id(page, 'end-turn').click(); break;
+  }
+  return true;
+}
+
+for (const [prefer, seed] of [['shaft', 11], ['archive', 12], ['main', 13]] as const) {
+  test(`celá hra člověk proti botům, cesta: ${prefer}`, async ({ page }, info) => {
+    test.setTimeout(240_000);
+    await start(page, seed, { overseer: prefer === 'main' });
+    let n = 0;
+    while (await decide(page, prefer)) {
+      if (++n === 14) await page.screenshot({ path: info.outputPath('uprostred.png') });
+      expect(n).toBeLessThan(250);
+    }
+    await expect(id(page, 'winner')).not.toBeEmpty();
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: info.outputPath('konec.png') });
+    await id(page, 'again').click();
+    await expect(id(page, 'round')).toHaveText('kolo 1');
+  });
+}
+
+test('hod, přiřazení, zpět a znovu: kostky se nepřehodí', async ({ page }) => {
+  await start(page, 21, { humans: [1], players: 2 });
+  await expect(id(page, 'undo')).toBeDisabled();
+  await id(page, 'roll').click();
+  await expect(id(page, 'assign-0')).toBeVisible();
+  const dice = async () => [await id(page, 'die-0').getAttribute('data-value'), await id(page, 'die-1').getAttribute('data-value')];
+  const before = await dice();
+  await expect(id(page, 'undo')).toBeDisabled();
+  await id(page, 'assign-0').click();
+  await ready(page);
+  const energy = await id(page, 'energy-0').textContent();
+  await id(page, 'undo').click();
+  await expect(id(page, 'assign-0')).toBeVisible();
+  expect(await dice()).toEqual(before);
+  await expect(id(page, 'energy-0')).toHaveText('2');
+  await id(page, 'redo').click();
+  await expect(id(page, 'energy-0')).toHaveText(energy!);
+});
+
+test('kostka jde přetáhnout na pohyb i na energii', async ({ page }) => {
+  await start(page, 21, { humans: [1], players: 2 });
+  await id(page, 'roll').click();
+  await expect(id(page, 'assign-0')).toBeVisible();
+  const die = (await id(page, 'die-0').boundingBox())!, slot = (await page.locator('[data-slot=energy]').boundingBox())!;
+  const other = Number(await id(page, 'die-0').getAttribute('data-value'));
+  await page.mouse.move(die.x + die.width / 2, die.y + die.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(slot.x + slot.width / 2, slot.y + slot.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(id(page, 'energy-0')).toHaveText(String(2 + Math.ceil(other / 2)), { timeout: 8000 });
+});
+
+test('větev jde zvolit i kliknutím na popisek v plánu', async ({ page }) => {
+  await start(page, 11, { humans: [1], players: 2 });
+  for (let n = 0; n < 40; n++) {
+    await ready(page);
+    if ((await phase(page)) === 'branch') break;
+    await decide(page, 'main');
+  }
+  await expect(page.locator('.tag')).toHaveCount(3);
+  await page.locator('.tag').filter({ hasText: 'Archivní křídlo' }).click();
+  await expect(page.locator('.tag')).toHaveCount(0);
+});
+
+test('pauza zastaví boty a hra přežije obnovení stránky', async ({ page }) => {
+  await start(page, 31);
+  for (let n = 0; n < 12 && (await phase(page)) !== 'busy'; n++) await decide(page, 'main');
+  await id(page, 'pause').click();
+  await expect(id(page, 'paused')).toBeVisible();
+  const snap = () => page.evaluate(() => localStorage.getItem('vypadek.save.v1'));
+  const a = await snap();
+  await page.waitForTimeout(1500);
+  expect(await snap()).toBe(a);
+  const round = await id(page, 'round').textContent();
+  await page.reload();
+  await id(page, 'resume').click();
+  await expect(id(page, 'round')).toHaveText(round!);
+  await ready(page);
+  expect(await phase(page)).not.toBe('busy');
+});
+
+test('hot-seat čtyř lidí a ovládání klávesnicí', async ({ page }) => {
+  await start(page, 41, { humans: [1, 2, 3], players: 4 });
+  const seen = new Set<string>();
+  for (let n = 0; n < 60 && seen.size < 4; n++) {
+    await ready(page);
+    seen.add((await id(page, 'console').getAttribute('data-player'))!);
+    const f = await phase(page);
+    await page.keyboard.press(f === 'roll' || f === 'action' ? 'Space' : '1');
+    await page.waitForTimeout(150);
+  }
+  expect(seen.size).toBe(4);
+});
+
+test('přeskočení dožene tahy botů', async ({ page }) => {
+  await start(page, 51, { players: 4 });
+  for (let n = 0; n < 30 && (await id(page, 'round').textContent()) === 'kolo 1'; n++) {
+    if (await id(page, 'skip').isEnabled()) await id(page, 'skip').click({ timeout: 1000 }).catch(() => {});
+    else await decide(page, 'main');
+  }
+  await expect(id(page, 'round')).toHaveText('kolo 2');
+});
+
+test('pravidla a nastavení jdou otevřít a zavřít', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Pravidla' }).click();
+  await expect(id(page, 'rules-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(id(page, 'rules-dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Nastavení' }).click();
+  await id(page, 'reduced').check();
+  await page.getByTestId('close').click();
+  await expect(page.locator('html')).toHaveClass(/reduced/);
+});
+
+for (const [name, width, height] of [['mobil', 375, 812], ['tablet', 768, 1024], ['notebook', 1280, 640], ['full hd', 1920, 1080]] as const) {
+  test(`rozložení se vejde: ${name}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/?seed=11');
+    await page.waitForTimeout(2800);
+    await page.screenshot({ path: info.outputPath('uvod.png') });
+    await id(page, 'start').scrollIntoViewIfNeeded();
+    await id(page, 'start').click();
+    await id(page, 'speed').click(); await id(page, 'speed').click();
+    for (let n = 0; n < 60; n++) {
+      await ready(page);
+      const f = await phase(page);
+      if (f === 'assign' && n < 4) { await page.waitForTimeout(900); await page.screenshot({ path: info.outputPath('kostky.png') }); }
+      if (f === 'branch') break;
+      await decide(page, 'main');
+    }
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: info.outputPath('rozcesti.png') });
+    for (const t of ['console', 'round', 'pause', 'settings', 'branch-main', 'branch-shaft']) {
+      const b = (await id(page, t).boundingBox())!;
+      expect(b.x, t).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width, t).toBeLessThanOrEqual(width + 1);
+      expect(b.y + b.height, t).toBeLessThanOrEqual(height + 1);
+    }
+    await page.getByTestId('branch-main').click();
+    for (let n = 0; n < 60; n++) {
+      await ready(page);
+      if ((await phase(page)) === 'terminal' || await id(page, 'end').isVisible()) break;
+      await decide(page, 'archive');
+    }
+    await page.waitForTimeout(4500);
+    await page.screenshot({ path: info.outputPath('terminal.png') });
+  });
+}
+
+test('funguje offline jako PWA', async ({ page, context }) => {
+  await page.goto('/');
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Výpadek' })).toBeVisible();
+  await id(page, 'start').click();
+  await expect(id(page, 'roll')).toBeVisible();
+});

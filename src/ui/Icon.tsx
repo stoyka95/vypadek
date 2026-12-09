@@ -10,5 +10,5 @@ export function Icon({ name }: { name: string }) {
   return <svg className={`icon icon-${name}`} viewBox="0 0 24 24" aria-hidden="true"><path d={P[name]} /></svg>;
 }
 export function IconButton({ icon, label, id, disabled, onClick }: { icon: string; label: string; id: string; disabled?: boolean; onClick: () => void }) {
-  return <button className="tool" aria-label={label} title={label} data-testid={id} disabled={disabled} onClick={onClick}><Icon name={icon} /></button>;
+  return <button className="tool" aria-label={label} title={label} data-testid={id} disabled={disabled} onClick={e => { if (e.detail) e.currentTarget.blur(); onClick(); }}><Icon name={icon} /></button>;
 }

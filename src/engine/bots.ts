@@ -12,7 +12,7 @@ function dist(open: string[]) {
 }
 const closed = dist([]);
 
-export const WEIGHTS = { step: 0.2, energy: 0.25, behind: 0.25 };
+export const WEIGHTS = { step: 0.25, energy: 0.25, behind: 0.25 };
 const SMART = { step: 0.35, energy: 0.25, behind: 0.35 };
 export const TUNE: Record<number, typeof WEIGHTS> = {};
 /** Odhad, kolik bodů z pozice hráče nakonec bude. */

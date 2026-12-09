@@ -56,7 +56,7 @@ export function App() {
   useEffect(() => {
     if (!board) return;
     board.attract = !s;
-    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 104, b: consoleH } : { l: 70, r: 10, t: 60, b: 6 });
+    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 104, b: consoleH } : { l: 60, r: 26, t: 58, b: 8 });
   }, [board, s, small, consoleH]);
 
   // Cíle na rozcestí jsou vidět i klikatelné přímo na plánu.
@@ -105,7 +105,7 @@ export function App() {
               <IconButton icon="round" label="Vrátit poslední kolo" id="undo-round" disabled={!g.canUndoRound} onClick={() => g.undoRound()} />
               <span className="sep" />
               <IconButton icon={g.paused ? 'play' : 'pause'} label={g.paused ? 'Pokračovat (P)' : 'Pauza (P)'} id="pause" onClick={() => g.togglePause()} />
-              <button className="tool speed" data-testid="speed" title="Rychlost animací a botů" aria-label={`Rychlost ${g.settings.speed}×`} onClick={() => g.set({ speed: g.settings.speed === 1 ? 2 : g.settings.speed === 2 ? 4 : 1 })}>{g.settings.speed}×</button>
+              <button className="tool speed" data-testid="speed" title="Rychlost animací a botů" aria-label={`Rychlost ${g.settings.speed}×`} onClick={e => { if (e.detail) e.currentTarget.blur(); g.set({ speed: g.settings.speed === 1 ? 2 : g.settings.speed === 2 ? 4 : 1 }); }}>{g.settings.speed}×</button>
               <IconButton icon="skip" label="Přeskočit animaci (S)" id="skip" disabled={g.paused || (!g.busy && g.human)} onClick={() => g.skip()} />
               <span className="sep" />
               <IconButton icon="fit" label="Celý plán" id="fit" onClick={() => board?.resetView()} />
@@ -116,7 +116,7 @@ export function App() {
           </header>
           <Operators s={s} />
           {!small && <LogPanel />}
-          <Console board={board} onHeight={setConsoleH} />
+          {!(s.phase === 'over' && !g.busy) && <Console board={board} onHeight={setConsoleH} />}
           <div ref={tags} className="tags">
             {choices.map(c => (
               <button key={c.node} data-node={c.node} className={`tag${c.disabled ? ' off' : ''}`} disabled={!!c.disabled} data-testid={`tag-${c.node}`} onClick={() => choose(c)}

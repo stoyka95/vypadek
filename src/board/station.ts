@@ -14,7 +14,7 @@ export const CORE = { x: 11, y: 10, r: 3.5 };
 const STEEL = { top: '#22343f', left: '#131f27', right: '#0b141a', edge: 'rgba(120,190,220,.28)' };
 const DARK = { top: '#172730', left: '#0d171d', right: '#080e12', edge: 'rgba(99,210,255,.2)' };
 export const TYPE_COLOR: Record<MapNode['type'], string> = {
-  start: C.ice, corridor: '#5f7d8c', junction: C.ice, power: C.phosphor, terminal: C.azure,
+  start: C.ice, corridor: '#86a9ba', junction: C.ice, power: C.phosphor, terminal: C.azure,
   fragment: '#a8ecff', interference: C.danger, dock: '#4fe0d0', core: C.azure,
 };
 
@@ -113,14 +113,14 @@ function slabSides(c: Ctx, [x0, y0, x1, y1]: number[]) {
 function slabTop(c: Ctx, [x0, y0, x1, y1]: number[], kind: string, rnd: () => number) {
   const P: Pt[] = [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)];
   const g = c.createLinearGradient(P[3][0], P[0][1], P[1][0], P[2][1]);
-  g.addColorStop(0, '#101e27'); g.addColorStop(1, '#0a141a');
+  g.addColorStop(0, '#172a35'); g.addColorStop(1, '#0e1b22');
   poly(c, P, g);
   c.save();
   c.beginPath(); P.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.clip();
   for (let x = x0; x < x1; x += 0.8) for (let y = y0; y < y1; y += 0.8) {
     const k = rnd();
     const q: Pt[] = [iso(x + 0.02, y + 0.02), iso(x + 0.78, y + 0.02), iso(x + 0.78, y + 0.78), iso(x + 0.02, y + 0.78)];
-    poly(c, q, `rgba(140,200,225,${(k * 0.045).toFixed(3)})`, 'rgba(99,180,215,.06)', 0.6);
+    poly(c, q, `rgba(140,200,225,${(k * 0.045).toFixed(3)})`, 'rgba(99,180,215,.09)', 0.6);
     if (k > 0.93) { // rošt
       for (let i = 1; i < 6; i++) { c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(...iso(x + 0.08, y + i * 0.13)); c.lineTo(...iso(x + 0.7, y + i * 0.13)); c.stroke(); }
     } else if (k < 0.06) { // nýty
@@ -170,8 +170,8 @@ function corridors(c: Ctx) {
   };
   for (const e of EDGES) strip(e.a, e.b, e.kind === 'shaft' ? 0.5 : 0.58, '#04090c', null);
   for (const e of EDGES) {
-    if (e.kind === 'main') strip(e.a, e.b, 0.46, '#1a2d38', rgba(C.azure, 0.4));
-    if (e.kind === 'archive') strip(e.a, e.b, 0.46, '#15242d', rgba(C.ice, 0.2));
+    if (e.kind === 'main') strip(e.a, e.b, 0.46, '#233c49', rgba(C.azure, 0.55));
+    if (e.kind === 'archive') strip(e.a, e.b, 0.46, '#1b2f3a', rgba(C.ice, 0.28));
     if (e.kind === 'shaft') {
       strip(e.a, e.b, 0.36, '#070d11', rgba(C.dim, 0.35));
       const l = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);

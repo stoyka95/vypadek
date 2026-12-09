@@ -4,7 +4,7 @@ export type Pt = [number, number];
 export const iso = (x: number, y: number, z = 0): Pt => [(x - y) * U, ((x + y) * U) / 2 - z * U];
 
 /** Hranice světa v pixelech (stanice i s okolím). */
-export const WORLD = { x: -15.6 * U, y: 0.8 * U, w: 34.6 * U, h: 19 * U };
+export const WORLD = { x: -17.6 * U, y: 0.8 * U, w: 37.2 * U, h: 19.4 * U };
 
 export const C = {
   void: '#010304', azure: '#63d2ff', phosphor: '#6dffb0', danger: '#ff4242', ice: '#dff5ff',

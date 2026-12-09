@@ -7,7 +7,7 @@ import type { GameState, ModuleId } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { branchChoices, choose } from './App';
 import { Icon } from './Icon';
-import { fieldAt, fields, reach, ROUTE } from './text';
+import { fieldAt, fields, plural, reach, ROUTE } from './text';
 
 /** Ovládací pult hráče na tahu. */
 export function Console({ board, onHeight }: { board: Board | null; onHeight: (h: number) => void }) {
@@ -42,7 +42,7 @@ function Actions({ s }: { s: GameState }) {
     );
     case 'branch': return (
       <>
-        <p className="hint">Rozcestí. Zbývá {fields(s.steps)}, kudy dál?</p>
+        <p className="hint">Rozcestí. {plural(s.steps, "Zbývá", "Zbývají", "Zbývá")} {fields(s.steps)}, kudy dál?</p>
         <div className="stack">
           {branchChoices(s).map((c, i) => {
             const r = ROUTE[NODES[c.node].route!];

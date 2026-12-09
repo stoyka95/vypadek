@@ -82,7 +82,7 @@ export class Board {
   private desired() {
     const { l, r, t, b } = this.insets;
     const vw = this.w - l - r, vh = this.h - t - b;
-    const fit = Math.min(vw / (WORLD.w - U), vh / (WORLD.h - U * 0.4));
+    const fit = Math.min(vw / (WORLD.w - U * 0.9), vh / (WORLD.h - U * 0.6));
     const cx = l + vw / 2, cy = t + vh / 2;
     if (this.user) return { ...this.user };
     let k = fit, fx = WORLD.x + WORLD.w / 2, fy = WORLD.y + WORLD.h / 2;
@@ -158,7 +158,7 @@ export class Board {
     const same = s.players.filter(q => q.node === p.node).map(q => q.id);
     if (same.length === 1) return [n.x, n.y];
     const a = (same.indexOf(i) / same.length) * Math.PI * 2 - Math.PI / 4;
-    return [n.x + Math.cos(a) * 0.3, n.y + Math.sin(a) * 0.3];
+    return [n.x + Math.cos(a) * 0.38, n.y + Math.sin(a) * 0.38];
   }
   /** Nastaví zobrazený stav; figurky, které se nehýbou, dojedou na místo. */
   sync(s: GameState | null, hard = false) {
@@ -327,7 +327,8 @@ export class Board {
     this.cam.x += (d.x - this.cam.x) * e; this.cam.y += (d.y - this.cam.y) * e; this.cam.k += (d.k - this.cam.k) * e;
     this.draw();
     for (const a of this.anchors) {
-      const [x, y] = this.screen(a.node, 0.6);
+      const [sx, y] = this.screen(a.node, 0.6), half = a.el.offsetWidth / 2 + 4;
+      const x = Math.min(Math.max(sx, half), this.w - half);
       a.el.style.transform = `translate(${x.toFixed(1)}px, ${(y + (a.dy ?? 0)).toFixed(1)}px) translate(-50%, -100%)`;
     }
   };
@@ -361,6 +362,7 @@ export class Board {
     this.currents(c, t);
     this.reactorFx(c, t);
     c.globalCompositeOperation = 'source-over';
+    for (const id of this.dark) this.deadPad(c, id);
     if (s) this.shaftState(c, t);
     this.marks(c, t);
     for (const r of this.rings) if (r.t > 0) {
@@ -400,7 +402,7 @@ export class Board {
     mc.setTransform(1, 0, 0, 1, 0, 0);
     mc.globalCompositeOperation = 'source-over';
     mc.clearRect(0, 0, w, h);
-    mc.fillStyle = `rgba(0,3,6,${0.5 + (1 - this.power) * 0.42})`; mc.fillRect(0, 0, w, h);
+    mc.fillStyle = `rgba(0,3,6,${0.36 + (1 - this.power) * 0.56})`; mc.fillRect(0, 0, w, h);
     mc.globalCompositeOperation = 'destination-out';
     mc.setTransform(k, 0, 0, k, -WORLD.x * k, -WORLD.y * k);
     const hole = (x: number, y: number, r: number, a: number) => drawGlow(mc, '#ffffff', x, y, r, a, r * 0.62);
@@ -534,6 +536,21 @@ export class Board {
 
   }
 
+  /** Pole zhasnuté Správcem: tmavá deska s červeným okrajem. */
+  private deadPad(c: CanvasRenderingContext2D, id: string) {
+    const n = NODES[id];
+    onFloor(c, n.x, n.y, PAD_Z, () => {
+      const a = 0.43, b = 0.29;
+      c.beginPath();
+      [[-b, -a], [b, -a], [a, -b], [a, b], [b, a], [-b, a], [-a, b], [-a, -b]].forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+      c.closePath();
+      c.fillStyle = '#12090b'; c.fill();
+      c.strokeStyle = rgba(C.danger, 0.75); c.lineWidth = 0.035; c.stroke();
+      c.lineWidth = 0.05;
+      for (let i = -2; i <= 2; i++) { c.beginPath(); c.moveTo(-0.2, i * 0.09); c.lineTo(0.2 - Math.abs(i) * 0.06, i * 0.09); c.stroke(); }
+    });
+  }
+
   private marks(c: CanvasRenderingContext2D, t: number) {
     if (this.preview) {
       c.globalCompositeOperation = 'lighter';
@@ -618,16 +635,16 @@ export class Board {
     c.globalAlpha = 1;
     c.globalCompositeOperation = 'source-over';
     const hov = 0.34 + d.z + (this.reduced ? 0 : Math.sin(t * 2.2 + i * 1.7) * 0.035);
-    ellipse(c, d.x, d.y, PAD_Z, 0.24 - d.z * 0.1, 'rgba(0,0,0,.55)');
-    if (active) { ellipse(c, d.x, d.y, PAD_Z, 0.36 + 0.04 * Math.sin(t * 4), null, col, 2); }
+    ellipse(c, d.x, d.y, PAD_Z, 0.3 - d.z * 0.1, 'rgba(0,0,0,.55)');
+    if (active) { ellipse(c, d.x, d.y, PAD_Z, 0.44 + 0.04 * Math.sin(t * 4), null, col, 2); }
     // tryska
     c.globalCompositeOperation = 'lighter';
     const [jx, jy] = iso(d.x, d.y, hov - 0.1);
     drawGlow(c, col, jx, jy + 6, 16, 0.7, 12);
     c.globalCompositeOperation = 'source-over';
-    const R = 0.27, yaw = 0.5 + (this.reduced ? 0 : t * 0.35);
+    const R = 0.34, yaw = 0.5 + (this.reduced ? 0 : t * 0.35);
     const ring = (z: number, r: number): Pt[] => Array.from({ length: sides }, (_, k) => { const a = yaw + (k / sides) * Math.PI * 2; return iso(d.x + Math.cos(a) * r, d.y + Math.sin(a) * r, z); });
-    const b = ring(hov, R * 0.78), m = ring(hov + 0.14, R), tp = ring(hov + 0.26, R * 0.7);
+    const b = ring(hov, R * 0.78), m = ring(hov + 0.17, R), tp = ring(hov + 0.32, R * 0.7);
     const band = (lo: Pt[], hi: Pt[], base: number) => {
       const order = lo.map((_, k) => k).sort((a, q) => lo[a][1] + lo[(a + 1) % sides][1] - (lo[q][1] + lo[(q + 1) % sides][1]));
       for (const k of order) {
@@ -641,10 +658,10 @@ export class Board {
     band(m, tp, 78);
     poly(c, tp, rgba(col, 0.88), '#fff', 0.7);
     // kupole a oko
-    const [ex, ey] = iso(d.x, d.y, hov + 0.3);
-    c.fillStyle = '#071016'; c.beginPath(); c.ellipse(ex, ey, 6.5, 5, 0, 0, 7); c.fill();
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(ex + Math.sin(t * 0.7 + i) * 1.6, ey + 0.6, 2, 0, 7); c.fill();
-    if (p?.module === 'shield') { c.strokeStyle = rgba(C.azure, 0.55 + 0.2 * Math.sin(t * 3)); c.lineWidth = 1.4; c.beginPath(); c.ellipse(ex, ey + 3, 24, 21, 0, 0, 7); c.stroke(); }
+    const [ex, ey] = iso(d.x, d.y, hov + 0.36);
+    c.fillStyle = '#071016'; c.beginPath(); c.ellipse(ex, ey, 8, 6, 0, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(ex + Math.sin(t * 0.7 + i) * 1.6, ey + 0.6, 2.6, 0, 7); c.fill();
+    if (p?.module === 'shield') { c.strokeStyle = rgba(C.azure, 0.55 + 0.2 * Math.sin(t * 3)); c.lineWidth = 1.4; c.beginPath(); c.ellipse(ex, ey + 5, 29, 25, 0, 0, 7); c.stroke(); }
     if (p?.module === 'servo') { const [sx, sy] = iso(d.x, d.y, hov); c.strokeStyle = rgba('#4fe0d0', 0.9); c.lineWidth = 1.6; for (const q of [-1, 1]) { c.beginPath(); c.moveTo(sx + q * 15, sy + 2); c.lineTo(sx + q * 21, sy + 8); c.stroke(); } }
     if (p?.module === 'converter') { c.fillStyle = C.phosphor; c.beginPath(); c.arc(ex, ey - 9, 2.6, 0, 7); c.fill(); }
     if (p?.stalled) { c.fillStyle = C.danger; c.font = '700 15px "IBM Plex Mono", monospace'; c.textAlign = 'center'; c.fillText('!', ex, ey - 12); }

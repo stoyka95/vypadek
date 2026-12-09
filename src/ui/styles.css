@@ -166,3 +166,4 @@ input[role=switch]:checked { border-color: var(--phosphor); } input[role=switch]
 @media (max-height: 720px) and (min-width: 820px) { .operators { top: 52px; gap: 3px; } .operator { padding-block: 3px; } .console { padding-block: 10px 12px; gap: 8px; } .setup { align-items: center; } }
 .reduced *, .reduced *::before, .reduced *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 .reduced .scan { display: none; }
+@media (max-width: 480px) { .row { grid-template-columns: 10px minmax(0, 1fr) 124px 30px; gap: 6px; } .row .tool { width: 30px; } .row select, .row input { padding: 6px; font-size: .88rem; } .crew { padding: 20px 18px; } }
