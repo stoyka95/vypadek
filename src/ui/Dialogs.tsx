@@ -4,7 +4,7 @@ import { MODULES, RULES } from '../engine/engine';
 import { game, useGame, type Settings } from '../game/game';
 import { IconButton } from './Icon';
 
-function Dialog({ title, onClose, children, id }: { title: string; onClose: () => void; children: ReactNode; id: string }) {
+export function Dialog({ title, onClose, children, id }: { title: string; onClose: () => void; children: ReactNode; id: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
@@ -17,10 +17,11 @@ function Dialog({ title, onClose, children, id }: { title: string; onClose: () =
   );
 }
 
-export function RulesDialog({ onClose }: { onClose: () => void }) {
+export function RulesDialog({ onClose, onGuide }: { onClose: () => void; onGuide: () => void }) {
   return (
     <Dialog title="Pravidla" onClose={onClose} id="rules-dialog">
       <div className="rules">
+        <button className="btn" data-testid="rules-guide" onClick={onGuide}>Krátký návod s obrázky</button>
         <p>Sbírej data, dones je k Jádru a nahraj je. Pak se kapslí vracíš na start a sestupuješ znovu. Hra má tři směny a vyhrává nejvíc bodů.</p>
         <h3>Tvůj tah</h3>
         <ol>
@@ -68,6 +69,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div className="settings">
         <label><span>Zvuk</span><input type="checkbox" role="switch" checked={g.settings.sound} onChange={e => g.set({ sound: e.target.checked })} /></label>
         <label><span>Omezit animace<small>Bez otřesů obrazu, částic a blikání</small></span><input type="checkbox" role="switch" data-testid="reduced" checked={g.settings.reduced} onChange={e => g.set({ reduced: e.target.checked })} /></label>
+        <label><span>Rádce<small>Při každém rozhodnutí poradí, co je výhodné</small></span><input type="checkbox" role="switch" checked={g.settings.advisor} onChange={e => g.set({ advisor: e.target.checked })} /></label>
         <label><span>Rychlost</span>
           <select value={g.settings.speed} onChange={e => g.set({ speed: Number(e.target.value) as Settings['speed'] })}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select>
         </label>

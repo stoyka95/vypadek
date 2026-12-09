@@ -18,6 +18,8 @@ export interface Player {
   /** Počet po sobě jdoucích tahů zakončených na užitečném poli. */
   combo: number; lastField: FieldType; descents: number; tolls: number;
   contracts: readonly { id: string; have: number }[]; deck: readonly string[]; deckAt: number; done: number;
+  /** Zamíchané dvojice kostek (0 až 35), které hráči ještě nepadly. Brání dlouhým sériím stejného hodu. */
+  bag: readonly number[];
   /** Počitadla za tuto směnu (vyznamenání). */
   stats: Readonly<Partial<Record<Metric, number>>>;
 }

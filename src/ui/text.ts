@@ -14,7 +14,7 @@ export const FIELD: Record<FieldType, { name: string; desc: string }> = {
   core: { name: 'Jádro', desc: `Nahraješ data, dostaneš ${RULES.descent} bodů a vrátíš se na start.` },
 };
 export const CONTROL: Record<Control, string> = { human: 'Člověk', easy: 'Bot snadný', normal: 'Bot normální', smart: 'Bot chytrý' };
-export const ROUTE = { main: ['Hlavní chodba', 'Napájecí uzly, žádné rušení'], archive: ['Archivní křídlo', 'Data a rušení'], shaft: ['Šachta', 'Nejkratší cesta'] } as const;
+export const ROUTE = { main: ['Hlavní chodba', 'Energie, ale žádná data'], archive: ['Archivní křídlo', 'Tady leží data, hrozí rušení'], shaft: ['Šachta', 'Nejkratší cesta'] } as const;
 
 export function plural(n: number, one: string, few: string, many: string): string {
   return n === 1 ? one : n >= 2 && n <= 4 ? few : many;

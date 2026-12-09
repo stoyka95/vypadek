@@ -12,7 +12,7 @@ import { recorder } from './recorder';
 import { setSound, sfx, startAudio } from './audio';
 
 export interface LogLine { id: number; player: number | null; text: string; tone?: 'good' | 'bad' | 'ai' }
-export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4 }
+export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean }
 const SAVE = 'vypadek.save.v2', SETTINGS = 'vypadek.settings.v1';
 
 const store = {
@@ -26,7 +26,7 @@ interface Save { session: Session; log: LogLine[]; marks?: Marks; logId?: string
 function readSave(): Save | null {
   const s = store.get<Save>(SAVE);
   // Uložená hra z jiné verze mapy by odkazovala na neexistující pole.
-  return s?.session?.state?.players?.every(p => NODES[p.node] && 'explore' in p.tally) ? s : null;
+  return s?.session?.state?.players?.every(p => NODES[p.node] && 'explore' in p.tally && 'bag' in p) ? s : null;
 }
 
 const prefersReduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -42,7 +42,7 @@ class Game {
   banner: { player: number; id: number } | null = null;
   log: LogLine[] = [];
   private marks: Marks = { steps: [], rounds: [], undone: [] };
-  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, ...store.get<Partial<Settings>>(SETTINGS) };
+  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, advisor: true, ...store.get<Partial<Settings>>(SETTINGS) };
   /** Vyhlášení směny čekající na potvrzení. */
   ceremony: Extract<GameEvent, { e: 'shiftEnded' }> | null = null;
   private ceremonyDone: (() => void) | null = null;
@@ -67,6 +67,8 @@ class Game {
     const waits = !s || s.phase === 'over' || this.paused || this.ceremony || document.hidden || (!this.busy && s.players[s.current].control === 'human');
     if (waits) { this.alive = Date.now(); this.stuck = false; return; }
     const seconds = Math.round((Date.now() - this.alive) / 1000);
+    // Bez vykreslování (zakryté okno) animace nemůžou běžet; to není chyba hry.
+    if (this.board && !this.board.drawing) { this.alive = Date.now(); return; }
     if (seconds > 25 && !this.stuck) { this.stuck = true; recorder.add({ k: 'stuck', t: recorder.now(), phase: s.phase, last: this.lastCmd, seconds }); recorder.keep(); }
   }
 

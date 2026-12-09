@@ -1,11 +1,12 @@
 import { PLAYER_COLORS } from '../board/iso';
-import { AWARDS, CARDS, CONTRACT, EVENTS, KINDS, type Metric } from '../engine/content';
-import { cardCommands, ranking, SHIFTS } from '../engine/engine';
+import { AWARDS, CARDS, CONTRACT, EVENTS, KINDS, type CardId, type Metric } from '../engine/content';
+import { cardCommands, load, ranking, SHIFTS } from '../engine/engine';
 import { distances } from '../engine/map';
-import type { GameState, Player, Source } from '../engine/types';
+import type { Command, GameState, Player, Source } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { recorder } from '../game/recorder';
 import { BADGES, profile } from '../game/profile';
+import { same } from './advice';
 import { Icon } from './Icon';
 import { CONTROL } from './text';
 
@@ -73,7 +74,17 @@ export function Goals({ s }: { s: GameState }) {
 }
 
 /** Ruka karet hráče na tahu. */
-export function Hand({ s }: { s: GameState }) {
+/** Proč karta zrovna nejde zahrát. */
+function blocked(s: GameState, card: CardId): string {
+  const p = s.players[s.current];
+  if (s.cardUsed) return 'za tah jen jedna karta';
+  if (card === 'backup' && !load(p)) return 'nevezeš žádná data';
+  if (card === 'reroll') return 'jde zahrát po hodu';
+  if (card === 'key') return 'jde zahrát u zamčené šachty';
+  if (card === 'boost' || card === 'swap') return 'jde zahrát před hodem';
+  return 'teď nejde zahrát';
+}
+export function Hand({ s, advice }: { s: GameState; advice?: Command }) {
   const g = useGame(), p = s.players[s.current];
   if (!p.cards.length || p.control !== 'human') return null;
   const legal = g.canAct ? cardCommands(s) : [];
@@ -83,9 +94,9 @@ export function Hand({ s }: { s: GameState }) {
         const opts = legal.filter(c => c.t === 'playCard' && c.card === card), x = CARDS[card];
         const first = p.cards.indexOf(card) === i;
         return (
-          <div key={i} className={`card${opts.length ? ' ready' : ''}`} title={x.desc}>
-            <button type="button" data-testid={first ? `card-${card}` : undefined} disabled={!opts.length || !!x.target} onClick={() => game.act(opts[0])}><b>{x.name}</b><span>{x.desc}</span></button>
-            {x.target && opts.length > 0 && <span className="aim">{opts.map(o => o.t === 'playCard' && o.target !== undefined && (
+          <div key={i} className={`card${opts.length ? ' ready' : ''}${opts.some(o => same(advice, o)) ? ' advised' : ''}`} title={x.desc}>
+            <button type="button" data-testid={first ? `card-${card}` : undefined} disabled={!opts.length || !!x.target} onClick={() => game.act(opts[0])}><b>{x.name}</b><span>{x.desc}</span>{g.canAct && !opts.length && <em>{blocked(s, card)}</em>}</button>
+            {x.target && opts.length > 0 && <span className="aim"><small>Zahrát na:</small>{opts.map(o => o.t === 'playCard' && o.target !== undefined && (
               <button key={o.target} type="button" style={color(o.target)} aria-label={`${x.name}: ${s.players[o.target].name}`} onClick={() => game.act(o)}><i className="pip" />{s.players[o.target].name}</button>
             ))}</span>}
           </div>

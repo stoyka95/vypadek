@@ -18,7 +18,7 @@ export function shiftLength(min: number, players: PlayerSetup[]): number {
 const NAMES = ['Operátor 1', 'Vega', 'Orlov', 'Iris'];
 const DEFAULT: PlayerSetup[] = [{ name: NAMES[0], control: 'human' }, { name: NAMES[1], control: 'normal' }, { name: NAMES[2], control: 'normal' }];
 
-export function Setup({ onRules, onSettings }: { onRules: () => void; onSettings: () => void }) {
+export function Setup({ onGuide, onRules, onSettings }: { onGuide: () => void; onRules: () => void; onSettings: () => void }) {
   const [players, setPlayers] = useState(DEFAULT);
   const [overseer, setOverseer] = useState(false);
   const [length, setLength] = useState<Length>('normal');
@@ -55,6 +55,7 @@ export function Setup({ onRules, onSettings }: { onRules: () => void; onSettings
         <label className="length"><span>Délka hry<small>3 směny po {shiftLength(LENGTHS[length].min, players)} kolech</small></span><select data-testid="length" value={length} onChange={e => setLength(e.target.value as Length)}>{(Object.keys(LENGTHS) as Length[]).map(k => <option key={k} value={k}>{LENGTHS[k].label}</option>)}</select></label>
         <label className="check"><input type="checkbox" role="switch" data-testid="overseer" checked={overseer} onChange={e => setOverseer(e.target.checked)} /><span>Správce se prochází<small>AI po každém kole zhasíná část hlavní chodby</small></span></label>
         <button className="btn primary" type="submit" data-testid="start">Zapnout nouzové napájení</button>
+        <button type="button" className="btn" data-testid="guide" onClick={onGuide}>Návod: jak se hraje</button>
         <div className="pair">
           <button type="button" className="btn" onClick={onRules}>Pravidla</button>
           <button type="button" className="btn" onClick={onSettings}>Nastavení</button>

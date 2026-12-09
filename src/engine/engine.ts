@@ -1,6 +1,6 @@
 import { AWARDS, CARD_IDS, CONTRACT, CONTRACTS, EVENTS, kindOfZone, type AwardId, type CardId, type EventId, type Metric } from './content';
 import { CRATE_SPOTS, MAIN_ROUTE, MAP, NODES, SHAFTS, SHAFT_AT } from './map';
-import { rollInt } from './rng';
+import { nextRandom, rollInt } from './rng';
 import { TERMINALS, terminalFor } from './terminals';
 import type { Command, EnergyReason, FieldType, GameEvent, GameOptions, GameState, ModuleId, Player, Result, Source } from './types';
 
@@ -28,7 +28,7 @@ export function createGame(o: GameOptions): GameState {
     players: o.players.map((p, id) => ({
       id, name: p.name, control: p.control, node: MAP.start, energy: RULES.startEnergy[id], cargo: [0, 0, 0], score: 0,
       tally: { data: 0, descents: 0, contracts: 0, combo: 0, awards: 0, duels: 0, explore: 0, finish: 0 },
-      modules: [], cards: [], stalled: false, boost: 0, combo: 0, lastField: 'start', descents: 0, tolls: 0, contracts: [], deck: [], deckAt: 0, done: 0, stats: {},
+      modules: [], cards: [], stalled: false, boost: 0, combo: 0, lastField: 'start', descents: 0, tolls: 0, contracts: [], deck: [], deckAt: 0, done: 0, bag: [], stats: {},
     })),
   };
   // Zakázky a zásilky mají vlastní losování, aby první hod zůstal tentýž jako seed.
@@ -39,6 +39,14 @@ export function createGame(o: GameOptions): GameState {
   s.awards = shuffle(s, Object.keys(AWARDS) as AwardId[]).slice(0, 2);
   for (let i = 0; i < 2; i++) dropCrate(s, []);
   return s;
+}
+/** Hod z balíčku všech 36 dvojic. Nový se zamíchá, až když dojde. */
+function drawDice(s: Draft, p: Player): [number, number] {
+  const bag = p.bag.length ? p.bag : shuffle(s, Array.from({ length: 36 }, (_, i) => i));
+  p.bag = bag.slice(1);
+  // I hod z hotového balíčku posune náhodu, aby byl hranicí pro Zpět.
+  s.rng = nextRandom(s.rng)[1];
+  return [1 + Math.floor(bag[0] / 6), 1 + (bag[0] % 6)];
 }
 function pickInt(s: Draft, n: number): number { const [v, r] = rollInt(s.rng, n); s.rng = r; return v - 1; }
 function shuffle<T>(s: Draft, list: T[]): T[] {
@@ -157,10 +165,9 @@ export function apply(state: GameState, c: Command): Result {
 
   switch (c.t) {
     case 'rollDice': {
-      const [a, r1] = rollInt(s.rng, 6);
-      const [b, r2] = rollInt(r1, 6);
-      s.rng = r2; s.dice = [a, b]; s.phase = 'assign';
-      ev.push({ e: 'diceRolled', player: p.id, dice: [a, b] });
+      const dice = drawDice(s, p);
+      s.dice = dice; s.phase = 'assign';
+      ev.push({ e: 'diceRolled', player: p.id, dice });
       break;
     }
     case 'assignDice': {
@@ -328,7 +335,7 @@ function playCard(s: Draft, p: Player, card: CardId, target: number | undefined,
   switch (card) {
     case 'charge': gain(p, 5, 'card', ev); break;
     case 'boost': p.boost += 3; ev.push({ e: 'boost', player: p.id, delta: 3 }); break;
-    case 'reroll': s.dice = [pickInt(s, 6) + 1, pickInt(s, 6) + 1]; ev.push({ e: 'diceRolled', player: p.id, dice: [...s.dice] as [number, number] }); break;
+    case 'reroll': s.dice = drawDice(s, p); ev.push({ e: 'diceRolled', player: p.id, dice: [...s.dice] as [number, number] }); break;
     case 'key': {
       const x = SHAFT_AT[p.node];
       s.owners = { ...s.owners, [x.id]: p.id };

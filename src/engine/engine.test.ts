@@ -142,6 +142,12 @@ describe('body a směny', () => {
     const s = run1(run1(at('A1-5', [1, 3], { energy: 5 }), move()), { t: 'resolveInterference', pay: true });
     expect(s.players[0].tally.explore).toBe(RULES.repair);
   });
+  it('kostky z balíčku: za 36 hodů padne každá dvojice právě jednou', () => {
+    let s = game();
+    const seen = new Set<string>();
+    for (let i = 0; i < 36; i++) { s = run1({ ...s, phase: 'roll', dice: null }, { t: 'rollDice' }); seen.add(s.dice!.join()); }
+    expect(seen.size).toBe(36);
+  });
   it('splněná zakázka dá body a hned přijde jiná', () => {
     const s = run1(at('H1-2', [2, 1], { contracts: [{ id: 'power', have: 2 }, { id: 'duel', have: 0 }] }), move());
     expect(s.players[0].tally.contracts).toBe(CONTRACT.power.points);

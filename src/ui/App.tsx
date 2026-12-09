@@ -8,6 +8,7 @@ import { game, useGame } from '../game/game';
 import { Console } from './Console';
 import { Icon, IconButton } from './Icon';
 import { Banner, LogPanel, Operators, PauseVeil, TerminalDialog } from './Hud';
+import { GuideDialog } from './Guide';
 import { RulesDialog, SettingsDialog } from './Dialogs';
 import { Ceremony, EndScreen, Goals, ShiftBar, Toast } from './Score';
 import { Setup } from './Setup';
@@ -19,7 +20,7 @@ export function branchChoices(s: GameState): Choice[] {
   const p = s.players[s.current], open = branches(s);
   return NODES[p.node].next.map(node => {
     const n = NODES[node];
-    if (n.route !== 'shaft') return { node, label: n.route === 'main' ? 'Hlavní chodba' : 'Archivní křídlo' };
+    if (n.route !== 'shaft') return { node, label: n.route === 'main' ? 'Hlavní chodba: energie' : 'Archiv: data' };
     const x = SHAFTS[n.shaft!], owner = s.owners[x.id];
     if (owner === undefined) return { node, shaft: x.id, hack: true, label: `${x.name}: hack za ${hackCost(s, x.id)}`, disabled: p.energy < hackCost(s, x.id) ? `Chybí ${hackCost(s, x.id) - p.energy} energie` : undefined };
     if (owner === p.id) return { node, shaft: x.id, label: `${x.name}: průchod zdarma` };
@@ -38,7 +39,7 @@ export function App() {
   const tags = useRef<HTMLDivElement>(null);
   const [board, setBoard] = useState<Board | null>(null);
   const [tip, setTip] = useState<{ node: string; x: number; y: number } | null>(null);
-  const [dialog, setDialog] = useState<'rules' | 'settings' | null>(null);
+  const [dialog, setDialog] = useState<'rules' | 'settings' | 'guide' | null>(null);
   const [size, setSize] = useState({ w: 1280, h: 800 });
   const [consoleH, setConsoleH] = useState(0);
   const s = g.view;
@@ -95,7 +96,7 @@ export function App() {
     <div className="app" ref={wrap}>
       <canvas ref={cv} className="board" data-testid="board" aria-label="Plán stanice" role="img" />
       <div className="scan" aria-hidden="true" />
-      {!s && <Setup onRules={() => setDialog('rules')} onSettings={() => setDialog('settings')} />}
+      {!s && <Setup onGuide={() => setDialog('guide')} onRules={() => setDialog('rules')} onSettings={() => setDialog('settings')} />}
       {s && (
         <>
           <header className="topbar">
@@ -137,7 +138,8 @@ export function App() {
           {s.phase === 'over' && !g.busy && <EndScreen s={s} />}
         </>
       )}
-      {dialog === 'rules' && <RulesDialog onClose={() => setDialog(null)} />}
+      {dialog === 'rules' && <RulesDialog onClose={() => setDialog(null)} onGuide={() => setDialog('guide')} />}
+      {dialog === 'guide' && <GuideDialog onClose={() => setDialog(null)} />}
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
     </div>
   );

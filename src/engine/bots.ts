@@ -15,6 +15,8 @@ const closed = dist([]);
 
 export interface Style { step: number; data: number; energy: number; contract: number }
 export const WEIGHTS: Style = { step: 7, data: 0.9, energy: 9, contract: 0.8 };
+/** Rádce pro člověka: víc tlačí na data, energii nehromadí. V simulaci hraje stejně dobře. */
+export const ADVISOR: Style = { step: 7, data: 1.4, energy: 3, contract: 0.8 };
 export const TUNE: Record<number, Style> = {};
 const VALUE: Record<ModuleId, number> = { servo: 150, shield: 70, converter: 80, grip: 130 };
 
@@ -81,7 +83,7 @@ function cardPlan(s: GameState, me: number): Command | null {
   return null;
 }
 
-export function chooseCommand(s: GameState, level: BotLevel): Command {
+export function chooseCommand(s: GameState, level: BotLevel, style?: Style): Command {
   const legal = legalCommands(s);
   if (legal.length === 1) return legal[0];
   const me = s.current;
@@ -90,7 +92,7 @@ export function chooseCommand(s: GameState, level: BotLevel): Command {
   if (level === 'easy') return legal[Math.floor(roll * legal.length)];
   if (s.phase === 'roll') return cardPlan(s, me) ?? { t: 'rollDice' };
   if (s.phase === 'duel') return { t: 'duel', go: duelValue(s, me) > 0 };
-  const W = TUNE[me] ?? WEIGHTS;
+  const W = style ?? TUNE[me] ?? WEIGHTS;
   if (s.phase === 'action') { const c = cardPlan(s, me); if (c) return c; }
   const all = plans(s, me, W).sort((a, b) => b.v - a.v);
   // Slabý hod: zkusí přehodit.

@@ -51,6 +51,8 @@ export class Board {
   private bolts: { a: number; b: number; t: number }[] = [];
   private streams: { x: number; y: number; t: number }[] = [];
   private wash: { color: string; t: number } | null = null;
+  /** Kreslí prohlížeč právě teď? V zakrytém okně snímky zastaví. */
+  get drawing() { return performance.now() - this.last < 2000; }
   targets: { node: string; color: string }[] = [];
   preview: { nodes: string[]; ends: string[]; color: string } | null = null;
   paused = false;
@@ -774,6 +776,7 @@ export class Board {
   }
   /** Cedule sektorů: jaká data tu leží. */
   private zoneSigns(c: CanvasRenderingContext2D) {
+    this.placeSigns(c);
     const k = Math.max(0.9, Math.min(1.7, 1 / this.cam.k));
     c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `600 ${13 * k}px "IBM Plex Mono", monospace`;
     [[5.6, 14.2, -0.5], [16.6, 0.2, -0.6], [23.6, 6, -0.4]].forEach(([x, y, z], i) => {
@@ -784,6 +787,23 @@ export class Board {
       poly(c, [[gx, py - 7 * k], [gx + 5 * k, py], [gx, py + 7 * k], [gx - 5 * k, py]], q.color);
       c.fillStyle = '#eaf8ff'; c.fillText(text, gx + 11 * k, py);
     });
+  }
+
+  /** Kam dojít a kde ležet data: to nejdůležitější musí být na plánu napsané. */
+  private placeSigns(c: CanvasRenderingContext2D) {
+    const k = Math.max(0.9, Math.min(1.7, 1 / this.cam.k));
+    const sign = (x: number, y: number, z: number, text: string, col: string, size: number) => {
+      const [px, py] = iso(x, y, z);
+      c.font = `600 ${size * k}px "IBM Plex Mono", monospace`;
+      const w = c.measureText(text).width + 14 * k, h = size * 1.6 * k;
+      c.fillStyle = 'rgba(2,8,12,.86)'; c.fillRect(px - w / 2, py - h / 2, w, h);
+      c.strokeStyle = col; c.lineWidth = 1.4; c.strokeRect(px - w / 2, py - h / 2, w, h);
+      c.fillStyle = col; c.fillText(text, px, py);
+    };
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (const n of MAP.nodes) if (n.type === 'fragment' && !this.dark.has(n.id)) sign(n.x + 0.42, n.y + 0.42, 0, 'DATA', KINDS[kindOfZone(n.zone)].color, 10);
+    sign(CORE.x, CORE.y, 3, 'JÁDRO: sem nes data', C.azure, 15);
+    sign(NODES[MAP.start].x + 0.6, NODES[MAP.start].y + 0.6, -0.2, 'START', C.ice, 13);
   }
 
   private overseer(c: CanvasRenderingContext2D, e: { x: number; y: number }, t: number) {

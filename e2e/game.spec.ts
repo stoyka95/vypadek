@@ -110,7 +110,7 @@ test('větev jde zvolit i kliknutím na popisek v plánu', async ({ page }) => {
     await decide(page, 'main');
   }
   await expect(page.locator('.tag')).toHaveCount(3);
-  await page.locator('.tag').filter({ hasText: 'Archivní křídlo' }).click();
+  await page.locator('.tag').filter({ hasText: 'Archiv' }).click();
   await expect(page.locator('.tag')).toHaveCount(0);
 });
 
@@ -178,6 +178,18 @@ test('záznam hry jde stáhnout a obsahuje každý příkaz', async ({ page }) =
   expect(rows[0].k).toBe('start');
   expect(rows.filter(r => r.k === 'cmd').length).toBeGreaterThanOrEqual(4);
   expect(rows.filter(r => r.k === 'error')).toEqual([]);
+});
+
+test('návod projde všechny kroky a rádce radí', async ({ page }) => {
+  await page.goto('/?seed=4');
+  await id(page, 'guide').click();
+  for (let i = 0; i < 4; i++) await id(page, 'guide-next').click();
+  await id(page, 'guide-done').click();
+  await expect(id(page, 'guide-dialog')).toHaveCount(0);
+  await id(page, 'start').click();
+  await expect(id(page, 'advice')).toContainText('Rádce');
+  await id(page, 'roll').click();
+  await expect(page.locator('.lands').first()).not.toBeEmpty();
 });
 
 test('pravidla a nastavení jdou otevřít a zavřít', async ({ page }) => {
