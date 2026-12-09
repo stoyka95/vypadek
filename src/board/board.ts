@@ -1,4 +1,5 @@
 import { NODES, SHAFTS, MAP } from '../engine/map';
+import { CARDS, EVENTS, KINDS, kindOfZone } from '../engine/content';
 import type { GameEvent, GameState } from '../engine/types';
 import { C, drawGlow, iso, onFloor, PLAYER_COLORS, PLAYER_SIDES, poly, Pt, rgba, U, WORLD, ellipse } from './iso';
 import { CORE, EDGES, LAMPS, renderStation, TYPE_COLOR } from './station';
@@ -46,6 +47,10 @@ export class Board {
   private h = 1;
   private anchors: Anchor[] = [];
   private hover: string | null = null;
+  private crates = new Map<string, number>();
+  private bolts: { a: number; b: number; t: number }[] = [];
+  private streams: { x: number; y: number; t: number }[] = [];
+  private wash: { color: string; t: number } | null = null;
   targets: { node: string; color: string }[] = [];
   preview: { nodes: string[]; ends: string[]; color: string } | null = null;
   paused = false;
@@ -163,7 +168,7 @@ export class Board {
   /** Nastaví zobrazený stav; figurky, které se nehýbou, dojedou na místo. */
   sync(s: GameState | null, hard = false) {
     this.state = s;
-    if (!s) { this.drones = []; this.eye = null; this.dark.clear(); this.owners = {}; return; }
+    if (!s) { this.drones = []; this.eye = null; this.dark.clear(); this.crates.clear(); this.owners = {}; return; }
     if (this.drones.length !== s.players.length) { this.drones = s.players.map(() => ({ x: 0, y: 0, z: 0, tx: 0, ty: 0, busy: false, trail: [] })); hard = true; }
     s.players.forEach((_, i) => {
       const [x, y] = this.spot(s, i), d = this.drones[i];
@@ -173,6 +178,7 @@ export class Board {
     const owners: typeof this.owners = {};
     for (const [x, o] of Object.entries(s.owners)) owners[x] = this.owners[x] ?? { color: PLAYER_COLORS[o], at: -99 };
     this.owners = owners;
+    this.crates = new Map(s.crates.map(x => [x.node, this.crates.get(x.node) ?? -99]));
     this.dark = new Set(s.overseer?.dark ?? []);
     if (s.overseer) { const n = NODES[s.overseer.node]; this.eye = { x: n.x, y: n.y }; } else this.eye = null;
     if (hard) { this.power = this.reduced ? 1 : 0; this.parts = []; this.floats = []; this.rings = []; this.hack = null; }
@@ -255,8 +261,8 @@ export class Board {
         break;
       }
       case 'fragment':
-        this.float(at(), `+${ev.delta} ${ev.delta > 1 ? 'fragmenty' : 'fragment'}`, '#a8ecff');
-        if (drone) { this.burst(drone.x, drone.y, 0.6, '#a8ecff', 34, 80); this.rings.push({ x: drone.x, y: drone.y, z: 0.4, color: '#a8ecff', t: 0, dur: 0.9, max: 1.1 }); }
+        this.float(at(), `+${ev.delta} ${KINDS[ev.kind].name.toLowerCase()}`, KINDS[ev.kind].color);
+        if (drone) { this.burst(drone.x, drone.y, 0.6, KINDS[ev.kind].color, 34, 80); this.rings.push({ x: drone.x, y: drone.y, z: 0.4, color: KINDS[ev.kind].color, t: 0, dur: 0.9, max: 1.1 }); }
         sfx.fragment();
         await this.sleep(520);
         break;
@@ -269,21 +275,75 @@ export class Board {
         await this.sleep(450);
         break;
       case 'stall': this.float(at(), 'příští tah stojí', C.danger); await this.sleep(300); break;
-      case 'boost': this.float(at(), `příští pohyb +${ev.delta}`, C.azure); await this.sleep(300); break;
+      case 'boost': this.float(at(), `pohyb ${ev.delta > 0 ? '+' : '−'}${Math.abs(ev.delta)}`, ev.delta > 0 ? C.azure : C.danger); await this.sleep(300); break;
       case 'terminalOpened': sfx.terminal(); await this.sleep(250); break;
       case 'moduleBought':
         if (drone) { this.burst(drone.x, drone.y, 0.5, '#4fe0d0', 30, 70); this.rings.push({ x: drone.x, y: drone.y, z: 0.5, color: '#4fe0d0', t: 0, dur: 1, max: 1 }); }
         sfx.unlock();
         await this.sleep(500);
         break;
-      case 'arrived':
+      case 'score': if (ev.why !== 'data') this.float(at(), `+${ev.delta} ${ev.label}`, '#ffd36a'); await this.sleep(ev.why === 'combo' ? 120 : 260); break;
+      case 'combo': sfx.combo(ev.n); if (drone) this.burst(drone.x, drone.y, 0.7, col, 8 + ev.n * 5, 90); break;
+      case 'comboLost': this.float(at(), 'série přerušena', C.danger); break;
+      case 'contractDone': sfx.contract(); if (drone) { this.confetti(drone.x, drone.y, 40); } await this.sleep(500); break;
+      case 'crateDropped': { this.crates.set(ev.node, this.clock); sfx.drop(); await this.sleep(260); break; }
+      case 'crate': {
+        this.crates.delete(ev.node);
+        const n = NODES[ev.node];
+        this.confetti(n.x, n.y, 46);
+        this.float(at(), ev.card ? CARDS[ev.card].name : '+2 energie', '#ffd36a');
+        sfx.gift();
+        await this.sleep(650);
+        break;
+      }
+      case 'cardBought': case 'cardPlayed': {
+        if (drone) { this.rings.push({ x: drone.x, y: drone.y, z: 0.5, color: '#ffd36a', t: 0, dur: 0.9, max: 1.3 }); this.burst(drone.x, drone.y, 0.5, '#ffd36a', 22, 80); }
+        this.float(at(), CARDS[ev.card].name, '#ffd36a');
+        if (ev.e === 'cardPlayed' && ev.target !== undefined && this.drones[ev.target]) { const q = this.drones[ev.target]; this.bolts.push({ a: ev.player, b: ev.target, t: 0 }); this.rings.push({ x: q.x, y: q.y, z: 0.4, color: C.danger, t: -0.2, dur: 0.8, max: 1.3 }); }
+        sfx.card();
+        await this.sleep(600);
+        break;
+      }
+      case 'overclocked': sfx.energy(); this.float(at(), '+1 pole', C.azure); await this.sleep(150); break;
+      case 'swapped': case 'returned': {
+        const pair = ev.e === 'swapped' ? [ev.player, ev.other] : [ev.player];
+        const from = pair.map(i => ({ d: this.drones[i], x: this.drones[i].x, y: this.drones[i].y }));
+        const to = ev.e === 'swapped' ? [from[1], from[0]] : [NODES[MAP.start]];
+        sfx.unlock();
+        from.forEach(f => { f.d.busy = true; });
+        await this.tween(800, t => from.forEach((f, i) => {
+          const e = ease(t);
+          f.d.x = f.x + (to[i].x - f.x) * e; f.d.y = f.y + (to[i].y - f.y) * e; f.d.z = Math.sin(Math.PI * t) * 2.4;
+          f.d.trail.push({ x: f.d.x, y: f.d.y, z: f.d.z, t: this.clock });
+        }));
+        from.forEach((f, i) => { f.d.tx = to[i].x; f.d.ty = to[i].y; f.d.z = 0; f.d.busy = false; });
+        break;
+      }
+      case 'duelOffered': sfx.alarm(); this.bolts.push({ a: ev.player, b: ev.rival, t: 0 }); await this.sleep(300); break;
+      case 'duelFought': {
+        this.bolts.push({ a: ev.player, b: ev.rival, t: 0 });
+        sfx.dice();
+        await this.sleep(950);
+        const w = this.drones[ev.won ? ev.player : ev.rival];
+        if (w) this.confetti(w.x, w.y, 30);
+        if (ev.stolen) this.float(at(), `ukradeno ${ev.stolen}`, '#ffd36a');
+        (ev.won ? sfx.contract : sfx.noise)();
+        await this.sleep(500);
+        break;
+      }
+      case 'stationEvent': case 'forecast': sfx.terminal(); this.wash = { color: EVENTS[ev.id].color, t: 0 }; await this.sleep(700); break;
+      case 'shiftEnded': this.shock = 1; sfx.alarm(); await this.sleep(700); break;
+      case 'shiftStarted': this.owners = {}; this.dark.clear(); this.power = this.reduced ? 1 : 0.15; await this.sleep(600); break;
+      case 'uploaded':
+        if (ev.remote) { this.float(at(), `+${ev.points} nahráno`, C.azure); if (drone) this.streams.push({ x: drone.x, y: drone.y, t: 0 }); sfx.fragment(); await this.sleep(700); break; }
         this.shock = 1;
+        this.confetti(CORE.x, CORE.y, 60 + 25 * (ev.cargo[0] + ev.cargo[1] + ev.cargo[2]));
+        KINDS.forEach((k, i) => { for (let j = 0; j < ev.cargo[i]; j++) this.rings.push({ x: CORE.x, y: CORE.y, z: 0.4, color: k.color, t: -0.18 * (j + i), dur: 1.3, max: 4 }); });
         this.rings.push({ x: CORE.x, y: CORE.y, z: 0, color: C.azure, t: 0, dur: 1.6, max: 6 }, { x: CORE.x, y: CORE.y, z: 0, color: col, t: -0.2, dur: 1.6, max: 5 });
         if (drone) this.burst(drone.x, drone.y, 0.5, col, 50, 130);
         sfx.arrive();
         await this.sleep(1100);
         break;
-      case 'finalRound': sfx.alarm(); await this.sleep(300); break;
       case 'turnStarted': if (drone) this.rings.push({ x: drone.x, y: drone.y, z: PAD_Z, color: col, t: 0, dur: 0.8, max: 1.1 }); await this.sleep(200); break;
       case 'overseerMoved':
         sfx.alarm();
@@ -295,6 +355,9 @@ export class Board {
         await this.sleep(200);
         break;
     }
+  }
+  private confetti(x: number, y: number, n: number) {
+    for (const col of ['#ffc24a', '#6dffb0', '#63d2ff', '#ff86d3']) this.burst(x, y, 0.7, col, Math.ceil(n / 4), 130);
   }
   private float([x, y]: Pt, text: string, color: string) {
     const n = this.floats.filter(f => f.t < 0.5 && Math.abs(f.x - x) < 60).length;
@@ -342,6 +405,9 @@ export class Board {
     }
     for (const p of this.parts) { p.life -= gdt; p.x += p.vx * gdt; p.y += p.vy * gdt; p.vy += p.g * gdt; p.vx *= 1 - gdt * 1.5; }
     this.parts = this.parts.filter(p => p.life > 0);
+    for (const b of [...this.bolts, ...this.streams]) b.t += gdt;
+    this.bolts = this.bolts.filter(b => b.t < 1); this.streams = this.streams.filter(b => b.t < 1.2);
+    if (this.wash && (this.wash.t += gdt) > 1.6) this.wash = null;
     for (const f of this.floats) f.t += gdt;
     this.floats = this.floats.filter(f => f.t < 1.7);
     for (const r of this.rings) r.t += gdt;
@@ -376,6 +442,7 @@ export class Board {
       const type = this.dark.has(n.id) ? 'interference' : n.type;
       if (type !== 'corridor' && type !== 'start' && type !== 'core' && type !== 'junction') items.push({ k: n.x + n.y - 0.2, d: () => this.holo(c, n.id, type, t) });
     }
+    for (const [id, at] of this.crates) { const n = NODES[id]; items.push({ k: n.x + n.y - 0.1, d: () => this.crate(c, n.x, n.y, Math.min(1, (this.clock - at) / 0.8), t) }); }
     if (s) this.drones.forEach((d, i) => items.push({ k: d.x + d.y, d: () => this.drone(c, d, i, t, s) }));
     if (this.eye) { const e = this.eye; items.push({ k: e.x + e.y + 0.01, d: () => this.overseer(c, e, t) }); }
     items.sort((a, b) => a.k - b.k).forEach(i => i.d());
@@ -383,9 +450,12 @@ export class Board {
     c.globalCompositeOperation = 'lighter';
     for (const p of this.parts) { c.globalAlpha = Math.max(0, p.life / p.max); c.fillStyle = p.color; c.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size); }
     c.globalAlpha = 1;
+    this.links(c);
     c.globalCompositeOperation = 'source-over';
+    if (s) this.zoneSigns(c);
     this.floating(c);
     this.atmosphere(c, t);
+    if (this.wash) { c.globalCompositeOperation = 'lighter'; c.fillStyle = rgba(this.wash.color, 0.1 * Math.sin((Math.PI * this.wash.t) / 1.6)); c.fillRect(0, 0, this.w, this.h); c.globalCompositeOperation = 'source-over'; }
     if (this.glitch > 0) this.tear(c);
   }
 
@@ -402,7 +472,7 @@ export class Board {
     mc.setTransform(1, 0, 0, 1, 0, 0);
     mc.globalCompositeOperation = 'source-over';
     mc.clearRect(0, 0, w, h);
-    mc.fillStyle = `rgba(0,3,6,${0.36 + (1 - this.power) * 0.56})`; mc.fillRect(0, 0, w, h);
+    mc.fillStyle = `rgba(0,3,6,${0.2 + (1 - this.power) * 0.7})`; mc.fillRect(0, 0, w, h);
     mc.globalCompositeOperation = 'destination-out';
     mc.setTransform(k, 0, 0, k, -WORLD.x * k, -WORLD.y * k);
     const hole = (x: number, y: number, r: number, a: number) => drawGlow(mc, '#ffffff', x, y, r, a, r * 0.62);
@@ -575,11 +645,12 @@ export class Board {
     const n = NODES[id], bob = Math.sin(t * 1.6 + n.x * 2 + n.y) * 2.5;
     const [x, y0] = iso(n.x, n.y, 0.62);
     const y = y0 + bob;
+    const data = KINDS[kindOfZone(n.zone)].color;
     const col = TYPE_COLOR[type as keyof typeof TYPE_COLOR];
     const busy = this.drones.some(d => Math.hypot(d.x - n.x, d.y - n.y) < 0.55);
     c.save();
     c.globalAlpha = busy ? 0.15 : 0.95;
-    c.translate(x, y);
+    c.translate(x, y); c.scale(1.22, 1.22);
     switch (type) {
       case 'fragment': {
         const a = t * 1.4 + n.x, w = 8;
@@ -588,8 +659,8 @@ export class Board {
           const m = (k + 1) % 4, front = ys[k] + ys[m] > 0;
           if (!front) continue;
           const sh = 0.45 + 0.4 * ((xs[k] + xs[m]) / (2 * w) + 0.5);
-          poly(c, [[xs[k], ys[k]], [xs[m], ys[m]], [0, -14]], rgba('#a8ecff', sh), '#e8fbff', 0.8);
-          poly(c, [[xs[k], ys[k]], [xs[m], ys[m]], [0, 14]], rgba('#4fa9d0', sh), '#a8ecff', 0.8);
+          poly(c, [[xs[k], ys[k]], [xs[m], ys[m]], [0, -14]], rgba(data, sh), '#ffffff', 0.8);
+          poly(c, [[xs[k], ys[k]], [xs[m], ys[m]], [0, 14]], rgba(data, sh * 0.6), data, 0.8);
         }
         break;
       }
@@ -661,11 +732,58 @@ export class Board {
     const [ex, ey] = iso(d.x, d.y, hov + 0.36);
     c.fillStyle = '#071016'; c.beginPath(); c.ellipse(ex, ey, 8, 6, 0, 0, 7); c.fill();
     c.fillStyle = '#fff'; c.beginPath(); c.arc(ex + Math.sin(t * 0.7 + i) * 1.6, ey + 0.6, 2.6, 0, 7); c.fill();
-    if (p?.module === 'shield') { c.strokeStyle = rgba(C.azure, 0.55 + 0.2 * Math.sin(t * 3)); c.lineWidth = 1.4; c.beginPath(); c.ellipse(ex, ey + 5, 29, 25, 0, 0, 7); c.stroke(); }
-    if (p?.module === 'servo') { const [sx, sy] = iso(d.x, d.y, hov); c.strokeStyle = rgba('#4fe0d0', 0.9); c.lineWidth = 1.6; for (const q of [-1, 1]) { c.beginPath(); c.moveTo(sx + q * 15, sy + 2); c.lineTo(sx + q * 21, sy + 8); c.stroke(); } }
-    if (p?.module === 'converter') { c.fillStyle = C.phosphor; c.beginPath(); c.arc(ex, ey - 9, 2.6, 0, 7); c.fill(); }
+    if (p?.modules.includes('shield')) { c.strokeStyle = rgba(C.azure, 0.55 + 0.2 * Math.sin(t * 3)); c.lineWidth = 1.4; c.beginPath(); c.ellipse(ex, ey + 5, 29, 25, 0, 0, 7); c.stroke(); }
+    if (p?.modules.includes('servo')) { const [sx, sy] = iso(d.x, d.y, hov); c.strokeStyle = rgba('#4fe0d0', 0.9); c.lineWidth = 1.6; for (const q of [-1, 1]) { c.beginPath(); c.moveTo(sx + q * 15, sy + 2); c.lineTo(sx + q * 21, sy + 8); c.stroke(); } }
+    if (p?.modules.includes('converter')) { c.fillStyle = C.phosphor; c.beginPath(); c.arc(ex, ey - 9, 2.6, 0, 7); c.fill(); }
+    // Náklad obíhá kolem dronu, aby bylo vidět, kdo co veze.
+    if (p) { const bag = KINDS.flatMap((q, j) => Array.from({ length: Math.min(4, p.cargo[j]) }, () => q.color)); bag.forEach((q, j) => { const a = t * 1.2 + (j / bag.length) * Math.PI * 2, gx = ex + Math.cos(a) * 25, gy = ey + 6 + Math.sin(a) * 11; poly(c, [[gx, gy - 6], [gx + 4, gy], [gx, gy + 6], [gx - 4, gy]], q, '#fff', 0.6); }); }
     if (p?.stalled) { c.fillStyle = C.danger; c.font = '700 15px "IBM Plex Mono", monospace'; c.textAlign = 'center'; c.fillText('!', ex, ey - 12); }
     if (active && !this.reduced) { const ay = ey - 20 - Math.abs(Math.sin(t * 3)) * 5; poly(c, [[ex - 5, ay - 7], [ex + 5, ay - 7], [ex, ay]], col); }
+  }
+
+  /** Zásilka: bedna se světelným sloupem, která se snese shora. */
+  private crate(c: CanvasRenderingContext2D, x: number, y: number, k: number, t: number) {
+    const z = PAD_Z + 0.12 + (1 - ease(k)) * 5 + Math.sin(t * 2 + x) * 0.04, r = 0.2;
+    const [bx, by] = iso(x, y, PAD_Z), col = '#ffd36a';
+    const g = c.createLinearGradient(0, by, 0, by - 150);
+    g.addColorStop(0, rgba(col, 0.4)); g.addColorStop(1, rgba(col, 0));
+    c.fillStyle = g; c.fillRect(bx - 15, by - 150, 30, 150);
+    ellipse(c, x, y, PAD_Z, 0.36 + 0.05 * Math.sin(t * 3), null, col, 2);
+    const q = (a: number, b: number, h: number) => iso(x + a * r, y + b * r, z + h);
+    poly(c, [q(-1, 1, 0), q(1, 1, 0), q(1, 1, 0.34), q(-1, 1, 0.34)], '#b9842c', '#ffe9b0', 0.8);
+    poly(c, [q(1, -1, 0), q(1, 1, 0), q(1, 1, 0.34), q(1, -1, 0.34)], '#8a5f1b', '#ffe9b0', 0.8);
+    poly(c, [q(-1, -1, 0.34), q(1, -1, 0.34), q(1, 1, 0.34), q(-1, 1, 0.34)], '#ffd36a', '#fff', 0.8);
+    c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.beginPath(); c.moveTo(...q(0, 1, 0)); c.lineTo(...q(0, 1, 0.34)); c.lineTo(...q(0, -1, 0.34)); c.moveTo(...q(1, 0, 0)); c.lineTo(...q(1, 0, 0.34)); c.lineTo(...q(-1, 0, 0.34)); c.stroke();
+    if (k < 1) { const [px, py] = iso(x, y, z + 1.1); c.fillStyle = rgba(col, 0.75); c.beginPath(); c.ellipse(px, py, 24, 15, 0, Math.PI, 0); c.fill(); c.strokeStyle = rgba('#fff', 0.6); c.lineWidth = 1; for (const s of [-24, 0, 24]) { c.beginPath(); c.moveTo(px + s, py); c.lineTo(...q(0, 0, 0.34)); c.stroke(); } }
+  }
+  /** Blesky mezi drony a proud dat do Jádra. */
+  private links(c: CanvasRenderingContext2D) {
+    for (const b of this.bolts) {
+      const p = this.drones[b.a], q = this.drones[b.b];
+      if (!p || !q) continue;
+      const [x0, y0] = iso(p.x, p.y, 0.6), [x1, y1] = iso(q.x, q.y, 0.6), seed = this.reduced ? 1 : Math.floor(b.t * 18);
+      c.strokeStyle = rgba('#ffb08a', 1 - b.t); c.lineWidth = 2.4;
+      c.beginPath(); c.moveTo(x0, y0);
+      for (let i = 1; i < 9; i++) c.lineTo(x0 + ((x1 - x0) * i) / 9 + Math.sin(seed * 7 + i * 5) * 12, y0 + ((y1 - y0) * i) / 9 + Math.cos(seed * 5 + i * 9) * 12);
+      c.lineTo(x1, y1); c.stroke();
+    }
+    for (const m of this.streams) {
+      const [x0, y0] = iso(m.x, m.y, 0.6), [x1, y1] = iso(CORE.x, CORE.y, 1.6);
+      for (let i = 0; i < 22; i++) { const k = m.t * 1.5 - i * 0.03; if (k > 0 && k < 1) drawGlow(c, C.azure, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k - Math.sin(k * Math.PI) * 110, 10, 0.9, 6); }
+    }
+  }
+  /** Cedule sektorů: jaká data tu leží. */
+  private zoneSigns(c: CanvasRenderingContext2D) {
+    const k = Math.max(0.9, Math.min(1.7, 1 / this.cam.k));
+    c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `600 ${13 * k}px "IBM Plex Mono", monospace`;
+    [[-0.9, 8.6, 1.7], [11, -0.8, 1.7], [22.9, 10, -0.9]].forEach(([x, y, z], i) => {
+      const [px, py] = iso(x, y, z), q = KINDS[i], text = `${q.zone}: ${q.plural}`, w = c.measureText(text).width + 34 * k, h = 24 * k;
+      c.fillStyle = 'rgba(2,8,12,.86)'; c.fillRect(px - w / 2, py - h / 2, w, h);
+      c.fillStyle = q.color; c.fillRect(px - w / 2, py + h / 2 - 2, w, 2);
+      const gx = px - w / 2 + 13 * k;
+      poly(c, [[gx, py - 7 * k], [gx + 5 * k, py], [gx, py + 7 * k], [gx - 5 * k, py]], q.color);
+      c.fillStyle = '#eaf8ff'; c.fillText(text, gx + 11 * k, py);
+    });
   }
 
   private overseer(c: CanvasRenderingContext2D, e: { x: number; y: number }, t: number) {

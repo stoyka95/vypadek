@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { apply, branches, createGame, legalCommands, ranking, RULES, scores, stepsFor } from './engine';
+import { apply, branches, createGame, haulValue, legalCommands, load, ranking, RULES, stepsFor, totalRounds } from './engine';
 import { chooseCommand } from './bots';
 import { distances, MAIN_ROUTE, MAP, NODES } from './map';
 import { newSession, redo, run, undo, undoRound } from './session';
-import { TERMINALS } from './terminals';
+import { CONTRACT } from './content';
+import { TERMINALS, terminalFor } from './terminals';
 import type { BotLevel, Command, GameState, Phase, Player } from './types';
 
 const game = (seed = 42, n = 2, overseer = false) =>
@@ -12,7 +13,7 @@ const game = (seed = 42, n = 2, overseer = false) =>
 /** Postaví stav: hráč na tahu stojí na poli, kostky už padly. */
 function at(node: string, dice: [number, number], me: Partial<Player> = {}, s: Partial<GameState> = {}): GameState {
   const g = game();
-  return { ...g, phase: 'assign', dice, ...s, players: g.players.map((p, i) => (i === 0 ? { ...p, node, energy: 0, ...me } : p)) };
+  return { ...g, crates: [], phase: 'assign', dice, ...s, players: g.players.map((p, i) => (i === 0 ? { ...p, node, energy: 0, ...me } : p)) };
 }
 const run1 = (s: GameState, ...cmds: Command[]) => cmds.reduce((x, c) => apply(x, c).state, s);
 const move = (m: 0 | 1 = 0): Command => ({ t: 'assignDice', move: m });
@@ -55,34 +56,34 @@ describe('tah', () => {
   });
   it('napájecí uzel dá energii, konvertor o jednu víc', () => {
     expect(run1(at('H1-2', [2, 1]), move()).players[0].energy).toBe(1 + RULES.power);
-    expect(run1(at('H1-2', [2, 1], { module: 'converter' }), move()).players[0].energy).toBe(2 + RULES.power);
+    expect(run1(at('H1-2', [2, 1], { modules: ['converter'] }), move()).players[0].energy).toBe(3 + RULES.power);
   });
   it('fragment přibude jen při zastavení na poli', () => {
-    expect(run1(at('A1-1', [1, 1]), move()).players[0].fragments).toBe(1);
-    expect(run1(at('A1-1', [2, 1]), move()).players[0].fragments).toBe(0);
+    expect(run1(at('A1-1', [1, 1]), move()).players[0].cargo).toEqual([1, 0, 0]);
+    expect(run1(at('A1-1', [2, 1]), move()).players[0].cargo).toEqual([0, 0, 0]);
   });
   it('servopohon přidá krok a bonus platí jen jeden tah', () => {
-    const s = run1(at('H1-1', [1, 1], { module: 'servo', boost: 2 }), move());
+    const s = run1(at('H1-1', [1, 1], { modules: ['servo'], boost: 2 }), move());
     expect(s.players[0].node).toBe('H1-5');
     expect(s.players[0].boost).toBe(0);
     expect(stepsFor({ ...s.players[0], stalled: true }, 6)).toBe(0);
   });
   it('rušení: zaplatit, zůstat stát, nebo mít stínění', () => {
-    const s = run1(at('A1-5', [1, 1]), move());
+    const s = run1(at('A1-5', [1, 3]), move());
     expect(s.phase).toBe('interference');
     expect(run1(s, { t: 'resolveInterference', pay: true }).players[0]).toMatchObject({ energy: 0, stalled: false });
     const stuck = run1(s, { t: 'resolveInterference', pay: false });
-    expect(stuck.players[0]).toMatchObject({ energy: 1, stalled: true });
-    expect(run1(at('A1-5', [1, 1], { module: 'shield' }), move()).phase).toBe('action');
+    expect(stuck.players[0]).toMatchObject({ energy: 2, stalled: true });
+    expect(run1(at('A1-5', [1, 1], { modules: ['shield'] }), move()).phase).toBe('action');
     // Příští tah: energie ano, pohyb ne.
     const next = run1({ ...stuck, phase: 'assign', dice: [6, 6] }, move());
-    expect(next.players[0]).toMatchObject({ node: 'A1-6', energy: 4, stalled: false });
+    expect(next.players[0]).toMatchObject({ node: 'A1-6', energy: 5, stalled: false });
     expect(next.phase).toBe('action');
   });
   it('modul stojí energii a kupuje se jen v doku', () => {
     const s = run1(at('H1-4', [1, 6], { energy: 2 }), move());
     expect(s.players[0].node).toBe('H1-5');
-    expect(run1(s, { t: 'buyModule', module: 'shield' }).players[0]).toMatchObject({ module: 'shield', energy: 2 });
+    expect(run1(s, { t: 'buyModule', module: 'shield' }).players[0]).toMatchObject({ modules: ['shield'], energy: 2 });
     expect(() => apply(at('H1-1', [1, 6], { energy: 9 }), { t: 'buyModule', module: 'shield' })).toThrow();
   });
   it('nepovolený příkaz vyhodí chybu a stav se nikdy nemění na místě', () => {
@@ -117,22 +118,73 @@ describe('šachty', () => {
   });
 });
 
-describe('konec hry', () => {
-  it('přesah v Jádru se nepočítá a kolo se dohraje', () => {
-    let s = run1(at('L4-2', [6, 1]), move());
-    expect(s.players[0].node).toBe('CORE');
-    expect(s.finalRound).toBe(true);
-    s = run1(s, { t: 'endTurn' });
-    expect(s.phase).toBe('roll');
-    s = run1(s, { t: 'rollDice' }, move());
-    while (s.phase !== 'over') s = apply(s, legalCommands(s).find(c => c.t === 'endTurn') ?? legalCommands(s)[0]).state;
-    expect(s.round).toBe(1);
+describe('body a směny', () => {
+  const core = (cargo: [number, number, number], over: Partial<GameState> = {}) => run1(at('L4-2', [6, 1], { cargo }, over), move());
+  it('v Jádru se nahrají data, sbírka a sestup; pak hráč začíná znovu na startu', () => {
+    const s = core([2, 1, 1]);
+    expect(s.players[0]).toMatchObject({ node: 'CORE', cargo: [0, 0, 0], descents: 1 });
+    expect(s.players[0].tally).toMatchObject({ data: 4 * RULES.data + RULES.set, descents: RULES.descent + RULES.first });
+    expect(run1(s, { t: 'endTurn' }).players[0].node).toBe(MAP.start);
   });
-  it('body: fragmenty, pořadí a energie; vyhrát může i ten, kdo nedorazil', () => {
+  it('druhý v Jádru už prémii nedostane a poslední směna platí 150 %', () => {
+    expect(core([1, 0, 0], { firstUpload: 1 }).players[0].tally.descents).toBe(RULES.descent);
+    expect(haulValue({ ...game(), shift: 3 }, [2, 0, 0])).toBe(300);
+  });
+  it('série roste na různých polích a opakování ji přeruší', () => {
+    const s = run1(at('H1-2', [2, 1], { combo: 2, lastField: 'terminal' }), move());
+    expect(s.players[0]).toMatchObject({ combo: 3, score: 30 });
+    expect(run1(at('H1-2', [2, 1], { combo: 2, lastField: 'power' }), move()).players[0]).toMatchObject({ combo: 1, score: 0 });
+    expect(run1(at('H1-1', [1, 1], { combo: 3 }), move()).players[0].combo).toBe(0);
+  });
+  it('splněná zakázka dá body a hned přijde jiná', () => {
+    const s = run1(at('H1-2', [2, 1], { contracts: [{ id: 'power', have: 2 }, { id: 'duel', have: 0 }] }), move());
+    expect(s.players[0].tally.contracts).toBe(CONTRACT.power.points);
+    expect(s.players[0].contracts).toHaveLength(2);
+    expect(s.players[0].contracts.some(c => c.id === 'power')).toBe(false);
+  });
+  it('konec směny vyhlásí vyznamenání, zamkne šachty a posledního podpoří', () => {
     const g = game();
-    const s: GameState = { ...g, phase: 'over', arrivals: [1], players: [{ ...g.players[0], fragments: 7, energy: 5 }, { ...g.players[1], energy: 4 }] };
-    expect(scores(s).map(x => x.total)).toEqual([7 + Math.floor(5 / RULES.energyPerPoint), RULES.rank[0] + Math.floor(4 / RULES.energyPerPoint)]);
-    expect(ranking(s)[0].player).toBe(0);
+    const s = apply({ ...g, round: g.shiftLen, current: 1, phase: 'action', owners: { X1: 0 }, awards: ['walk', 'card'], players: g.players.map(p => ({ ...p, score: p.id * 500, stats: p.id ? { walk: 9 } : { walk: 4 } })) }, { t: 'endTurn' });
+    expect(s.events.find(e => e.e === 'shiftEnded')).toMatchObject({ awards: [{ id: 'walk', players: [1] }, { id: 'card', players: [] }] });
+    expect(s.state).toMatchObject({ shift: 2, owners: {} });
+    expect(s.state.players[0].energy).toBe(g.players[0].energy + 4);
+  });
+});
+
+describe('zásilky, karty a duely', () => {
+  it('zásilka se bere i průchodem', () => {
+    const s = run1(at('H1-1', [3, 1], {}, { crates: [{ node: 'H1-2', card: 'emp' }] }), move());
+    expect(s.players[0].cards).toEqual(['emp']);
+    expect(s.crates).toEqual([]);
+  });
+  it('za tah jde zahrát jen jedna karta', () => {
+    const s = run1({ ...at('H1-1', [1, 1], { cards: ['charge', 'boost'] }), phase: 'roll', dice: null }, { t: 'playCard', card: 'charge' });
+    expect(s.players[0]).toMatchObject({ energy: 5, cards: ['boost'] });
+    expect(legalCommands(s)).toEqual([{ t: 'rollDice' }]);
+  });
+  it('duel nic nevytvoří ani neztratí a za výhru je 50 bodů', () => {
+    for (let seed = 0; seed < 30; seed++) {
+      const g = at('H1-1', [1, 1], { cargo: [1, 0, 0] });
+      const s = run1({ ...g, rng: seed, players: g.players.map(p => (p.id ? { ...p, node: 'H1-2', cargo: [0, 2, 0] as const } : p)) }, move());
+      expect(s.phase).toBe('duel');
+      const r = apply(s, { t: 'duel', go: true }).state;
+      expect(load(r.players[0]) + load(r.players[1])).toBe(3);
+      expect(r.players[0].tally.duels + r.players[1].tally.duels).toBe(RULES.duel);
+    }
+  });
+  it('duel a přehození nejde vrátit zpět', () => {
+    const g = at('H1-1', [1, 1]);
+    const x = run({ ...newSession(g), state: { ...g, phase: 'duel', duel: 1 }, past: [g] }, { t: 'duel', go: true }).session;
+    expect(x.past).toEqual([]);
+  });
+  it('přetaktování přidá pole za energii, jen jednou za tah', () => {
+    const s = run1(at('H1-1', [1, 1], { energy: 7 }), { t: 'overclock' });
+    expect(legalCommands(s).some(c => c.t === 'overclock')).toBe(false);
+    expect(run1(s, move()).players[0].node).toBe('H1-3');
+  });
+  it('terminály se při dalších sestupech mění a vždy existují', () => {
+    for (let n = 1; n <= 8; n++) for (let d = 0; d < 30; d++) expect(TERMINALS[terminalFor(`t${n}`, d)]).toBeDefined();
+    expect(terminalFor('t1', 1)).not.toBe('t1');
   });
 });
 
@@ -178,17 +230,18 @@ describe('celé hry botů', () => {
     ['snadní se Správcem', ['easy', 'easy', 'easy'], true],
     ['mix', ['easy', 'normal', 'smart'], true],
   ])('%s vždy skončí a drží invarianty', (_, bots, overseer) => {
-    for (let seed = 0; seed < (bots.includes('smart') ? 4 : 120); seed++) {
+    for (let seed = 0; seed < 25; seed++) {
       let s = createGame({ seed, overseer, players: bots.map(control => ({ name: control, control })) });
       const seen = new Set<Phase>();
       for (let n = 0; s.phase !== 'over'; n++) {
-        expect(n).toBeLessThan(3000);
+        expect(n).toBeLessThan(6000);
         seen.add(s.phase);
         expect(legalCommands(s).length).toBeGreaterThan(0);
         s = apply(s, chooseCommand(s, bots[s.current])).state;
         for (const p of s.players) { expect(p.energy).toBeGreaterThanOrEqual(0); expect(NODES[p.node]).toBeDefined(); }
       }
-      expect(s.arrivals.length).toBeGreaterThan(0);
+      expect(s.round).toBe(totalRounds(s));
+      for (const p of s.players) expect(Object.values(p.tally).reduce((a, b) => a + b)).toBe(p.score);
       expect(ranking(s)).toHaveLength(bots.length);
     }
   });
@@ -197,7 +250,7 @@ describe('celé hry botů', () => {
     for (let seed = 0; seed < 12; seed++) {
       let s = createGame({ seed, players: [{ name: 'e', control: 'easy' }, { name: 's', control: 'smart' }] });
       while (s.phase !== 'over') s = apply(s, chooseCommand(s, s.players[s.current].control as BotLevel)).state;
-      if (ranking(s)[0].player === 1) wins++;
+      if (ranking(s)[0].id === 1) wins++;
     }
     expect(wins).toBeGreaterThanOrEqual(9);
   });

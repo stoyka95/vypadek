@@ -1,33 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLAYER_COLORS } from '../board/iso';
-import { MODULES, ranking } from '../engine/engine';
-import { distances, NODES, SHAFTS } from '../engine/map';
+import { MODULES, ranking, terminalAt } from '../engine/engine';
+import { SHAFTS } from '../engine/map';
 import { describeEffect, TERMINALS } from '../engine/terminals';
 import type { GameState } from '../engine/types';
 import { sfx } from '../game/audio';
 import { game, useGame } from '../game/game';
 import { Icon } from './Icon';
-import { CONTROL, plural } from './text';
+import { Cargo, pts } from './Score';
 
-const toCore = distances(() => false);
 const color = (i: number) => ({ ['--pc' as string]: PLAYER_COLORS[i] });
 
 export function Operators({ s }: { s: GameState }) {
+  const place = ranking(s).map(p => p.id);
   return (
     <ol className="operators" aria-label="Operátoři">
       {s.players.map((p, i) => {
-        const here = s.arrivals.indexOf(i), d = toCore[p.node];
         return (
           <li key={i} className={`operator${s.current === i && s.phase !== 'over' ? ' active' : ''}`} style={color(i)} data-testid={`operator-${i}`}>
             <Hull i={i} />
-            <span className="name">{p.name}</span>
+            <span className="name"><small>{place.indexOf(i) + 1}.</small> {p.name}</span>
+            <b className="score" data-testid={`score-${i}`}>{pts(p.score)}</b>
             <span className="stat" title="Energie"><Icon name="bolt" /><b data-testid={`energy-${i}`}>{p.energy}</b></span>
-            <span className="stat data" title="Datové fragmenty"><Icon name="data" /><b data-testid={`fragments-${i}`}>{p.fragments}</b></span>
+            <Cargo cargo={p.cargo} />
+            {p.cards.length > 0 && <span className="stat cards" title="Karty v ruce"><Icon name="cards" />{p.cards.length}</span>}
+            {p.combo >= 2 && <span className="streak" title="Série tahů na různých užitečných polích">{p.combo}×</span>}
             <span className="meta">
-              {here >= 0 ? `V Jádru, ${here + 1}. místo` : `${d} ${plural(d, 'pole', 'pole', 'polí')} do Jádra`}
-              {p.module && <em>{MODULES[p.module].name}</em>}
+              {p.modules.map(m => <em key={m} title={MODULES[m].desc}>{MODULES[m].name}</em>)}
               {p.stalled && <em className="bad">stojí</em>}
-              {p.boost > 0 && <em>pohyb +{p.boost}</em>}
+              {p.boost !== 0 && <em className={p.boost < 0 ? 'bad' : ''}>pohyb {p.boost > 0 ? '+' : '−'}{Math.abs(p.boost)}</em>}
               {Object.entries(s.owners).filter(([, o]) => o === i).map(([x]) => <em key={x}>{SHAFTS[x].name}</em>)}
             </span>
           </li>
@@ -66,7 +67,7 @@ export function TerminalDialog() {
   const g = useGame(), s = g.view!;
   if (!g.canAct || s.phase !== 'terminal') return null;
   const p = s.players[s.current];
-  return <TerminalBody key={p.node + s.round} id={NODES[p.node].terminal!} energy={p.energy} reduced={g.settings.reduced} speed={g.settings.speed} />;
+  return <TerminalBody key={p.node + s.round} id={terminalAt(p)} energy={p.energy} reduced={g.settings.reduced} speed={g.settings.speed} />;
 }
 function TerminalBody({ id, energy, reduced, speed }: { id: string; energy: number; reduced: boolean; speed: number }) {
   const t = TERMINALS[id];
@@ -106,34 +107,6 @@ export function PauseVeil({ onQuit }: { onQuit: () => void }) {
         <div className="stack">
           <button className="btn primary" data-primary autoFocus onClick={() => game.togglePause()}>Pokračovat ve hře</button>
           <button className="btn" data-testid="quit" onClick={onQuit}>Odejít do menu</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function EndScreen({ s }: { s: GameState }) {
-  const rank = ranking(s), win = s.players[rank[0].player];
-  const again = () => game.start({ seed: (Math.random() * 2 ** 31) | 0, overseer: !!s.overseer, players: s.players.map(p => ({ name: p.name, control: p.control })) });
-  return (
-    <div className="veil end">
-      <div className="panel result" role="dialog" aria-modal="true" aria-labelledby="end-title" data-testid="end" style={color(win.id)}>
-        <p className="hint">Spojení se stanicí ukončeno.</p>
-        <h2 id="end-title" className="stencil">Vyhrává <span className="winner" data-testid="winner">{win.name}</span></h2>
-        <table>
-          <thead><tr><th scope="col">Operátor</th><th scope="col">Data</th><th scope="col">Jádro</th><th scope="col">Energie</th><th scope="col">Body</th></tr></thead>
-          <tbody>
-            {rank.map(r => (
-              <tr key={r.player} style={color(r.player)}>
-                <th scope="row"><i className="pip" />{s.players[r.player].name}<small>{CONTROL[s.players[r.player].control]}</small></th>
-                <td>{r.fragments}</td><td>{r.rank}</td><td>{r.energy}</td><td className="total">{r.total}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="pair">
-          <button className="btn primary" data-primary data-testid="again" onClick={again}>Hrát znovu</button>
-          <button className="btn" data-testid="menu" onClick={() => game.quit()}>Do menu</button>
         </div>
       </div>
     </div>

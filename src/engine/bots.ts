@@ -1,7 +1,8 @@
-import { apply, legalCommands, RULES } from './engine';
-import { distances, MAP, SHAFTS } from './map';
+import { CONTRACT } from './content';
+import { apply, cardCommands, hackCost, haulValue, legalCommands, load, RULES, totalRounds } from './engine';
+import { distances, MAP } from './map';
 import { nextRandom } from './rng';
-import type { BotLevel, Command, GameState } from './types';
+import type { BotLevel, Command, GameState, ModuleId } from './types';
 
 const distCache = new Map<string, Record<string, number>>();
 function dist(open: string[]) {
@@ -12,68 +13,91 @@ function dist(open: string[]) {
 }
 const closed = dist([]);
 
-export const WEIGHTS = { step: 0.25, energy: 0.25, behind: 0.25 };
-const SMART = { step: 0.35, energy: 0.25, behind: 0.35 };
-export const TUNE: Record<number, typeof WEIGHTS> = {};
+export interface Style { step: number; data: number; energy: number; contract: number }
+export const WEIGHTS: Style = { step: 7, data: 0.9, energy: 9, contract: 0.8 };
+export const TUNE: Record<number, Style> = {};
+const VALUE: Record<ModuleId, number> = { servo: 150, shield: 70, converter: 80, grip: 130 };
+
 /** Odhad, kolik bodů z pozice hráče nakonec bude. */
-export function evaluate(s: GameState, me: number): number {
+export function evaluate(s: GameState, me: number, W: Style = TUNE[me] ?? WEIGHTS): number {
   const p = s.players[me];
-  const W = TUNE[me] ?? WEIGHTS;
-  if (s.phase === 'over') return p.fragments + Math.floor(p.energy / RULES.energyPerPoint) + (RULES.rank[s.arrivals.indexOf(me)] ?? 0);
+  if (s.phase === 'over') return p.score;
+  const roundsLeft = totalRounds(s) - s.round + 1;
   const reach = MAP.shafts
-    .filter(x => s.owners[x.id] === me || p.energy >= (s.owners[x.id] === undefined ? x.cost : RULES.toll))
+    .filter(x => s.owners[x.id] === me || p.energy >= (s.owners[x.id] === undefined ? hackCost(s, x.id) : RULES.toll))
     .map(x => x.id);
-  const toCore = (q: number) => closed[s.players[q].node];
   const d = dist(reach)[p.node];
-  let v = p.fragments + p.energy * W.energy;
-  const at = s.arrivals.indexOf(me);
-  if (at >= 0) return v + RULES.rank[at] + 40 * W.step;
-  v += (40 - d) * W.step + p.boost * W.step * 0.9;
-  if (p.stalled) v -= 1.1;
-  if (p.module) v += Math.min(1.6, d * (p.module === 'servo' ? 0.09 : 0.06));
-  v -= s.players.filter(q => q.id !== me && toCore(q.id) < d).length * W.behind;
-  for (const [x, o] of Object.entries(s.owners)) {
-    // Vlastní šachta se vyplatí tím víc, čím víc soupeřů k ní teprve dojde.
-    if (o === me) v += s.players.filter(q => q.id !== me && toCore(q.id) >= closed[SHAFTS[x].junction]).length * 0.35;
-  }
-  return s.finalRound ? v - 1 : v;
+  // Stihne ještě donést náklad do Jádra?
+  const chance = Math.max(0.15, Math.min(1, (roundsLeft * 4.6) / Math.max(1, d)));
+  let v = p.score + haulValue(s, p.cargo) * W.data * (0.55 + 0.4 * (1 - d / 40)) * chance + load(p) * 15;
+  v += (40 - d) * W.step * chance + p.boost * W.step;
+  v += Math.min(p.energy, 14) * W.energy + Math.max(0, p.energy - 14) * 3;
+  v += Math.min(p.combo, RULES.comboMax) * 12 + p.cards.length * 35;
+  for (const c of p.contracts) { const x = CONTRACT[c.id]; v += (x.points * W.contract * c.have) / x.need; }
+  for (const m of p.modules) v += VALUE[m] * Math.min(1, roundsLeft / 20);
+  if (p.stalled) v -= W.step * 4 + 10;
+  for (const o of Object.values(s.owners)) if (o === me) v += 12 * (s.players.length - 1);
+  return v;
 }
 
 interface Plan { first: Command; state: GameState; v: number }
 /** Všechny způsoby, jak dohrát vlastní tah od tohoto stavu. */
-function plans(s: GameState, me: number, first: Command | null = null, out: Plan[] = []): Plan[] {
+function plans(s: GameState, me: number, W: Style, first: Command | null = null, out: Plan[] = []): Plan[] {
   for (const c of legalCommands(s)) {
-    if (c.t === 'endTurn') out.push({ first: first ?? c, state: s, v: evaluate(s, me) });
-    else plans(apply(s, c).state, me, first ?? c, out);
+    // Na náhodu se bot dívat nesmí: duel a přehození neodehrává dopředu.
+    if ((c.t === 'duel' && c.go) || c.t === 'buyCard') continue;
+    if (c.t === 'playCard' && c.card !== 'key' && c.card !== 'charge') continue;
+    if (c.t === 'endTurn') out.push({ first: first ?? c, state: s, v: evaluate(s, me, W) });
+    else {
+      const bonus = c.t === 'duel' ? duelValue(s, me) : 0;
+      const from = out.length;
+      plans(apply(s, c).state, me, W, first ?? c, out);
+      if (bonus) for (let i = from; i < out.length; i++) out[i].v += bonus;
+    }
   }
   return out;
 }
 
-/** Průměr přes všech 21 hodů, kdyby byl hráč znovu na tahu. */
-function expectedNext(s: GameState, me: number): number {
-  // Kdo už je v cíli, další tah nemá; přičteme hodnotu běžného tahu, aby se stavy daly porovnat.
-  if (s.arrivals.includes(me) || s.finalRound) return evaluate(s, me) + 2.5;
-  let sum = 0;
-  for (let a = 1; a <= 6; a++) for (let b = a; b <= 6; b++) {
-    const t: GameState = { ...s, dice: [a, b], moveDie: null, steps: 0, phase: 'assign' };
-    sum += Math.max(...plans(t, me).map(x => x.v)) * (a === b ? 1 : 2);
+function duelValue(s: GameState, me: number): number {
+  const q = s.players[s.duel!], mine = s.players[me];
+  const gain = load(q) ? 75 : Math.min(2, q.energy) * 9;
+  return 0.58 * (gain + RULES.duel) - 0.42 * (Math.min(2, mine.energy) * 9 + 30);
+}
+
+/** Karta, kterou se teď vyplatí zahrát, nebo null. */
+function cardPlan(s: GameState, me: number): Command | null {
+  const p = s.players[me], d = closed[p.node];
+  const rivals = s.players.filter(q => q.id !== me).sort((a, b) => b.score + haulValue(s, b.cargo) - a.score - haulValue(s, a.cargo));
+  for (const c of cardCommands(s)) {
+    if (c.t !== 'playCard') continue;
+    const full = p.cards.length >= RULES.hand;
+    if (c.card === 'charge' && (p.energy <= 5 || full)) return c;
+    if (c.card === 'magnet') return c;
+    if (c.card === 'boost' && (load(p) >= 2 || full)) return c;
+    if (c.card === 'backup' && load(p) >= 2 && (d > 10 || full)) return c;
+    if (c.card === 'emp' && c.target === rivals[0].id && (rivals[0].energy >= 2 || full)) return c;
+    if (c.card === 'swap' && d - closed[s.players[c.target!].node] >= 7) return c;
   }
-  return sum / 36;
+  return null;
 }
 
 export function chooseCommand(s: GameState, level: BotLevel): Command {
   const legal = legalCommands(s);
   if (legal.length === 1) return legal[0];
   const me = s.current;
-  if (level === 'easy') {
-    // Náhoda bota nesmí hýbat generátorem hry, jinak by se měnily hody.
-    const p = s.players[me];
-    const [r] = nextRandom((s.rng ^ (s.round * 7919 + me * 104729 + s.phase.length * 31 + p.energy * 13)) | 0);
-    return legal[Math.floor(r * legal.length)];
-  }
-  if (TUNE[me] === undefined && level === 'smart') TUNE[me] = SMART;
-  const all = plans(s, me).sort((a, b) => b.v - a.v);
-  if (level === 'normal') return all[0].first;
-  const top = all.slice(0, 6).map(o => ({ ...o, v: expectedNext(o.state, me) }));
-  return top.sort((a, b) => b.v - a.v)[0].first;
+  // Náhoda bota nesmí hýbat generátorem hry, jinak by se měnily hody.
+  const [roll] = nextRandom((s.rng ^ (s.round * 7919 + me * 104729 + s.phase.length * 31 + s.players[me].energy * 13)) | 0);
+  if (level === 'easy') return legal[Math.floor(roll * legal.length)];
+  if (s.phase === 'roll') return cardPlan(s, me) ?? { t: 'rollDice' };
+  if (s.phase === 'duel') return { t: 'duel', go: duelValue(s, me) > 0 };
+  const W = TUNE[me] ?? WEIGHTS;
+  if (s.phase === 'action') { const c = cardPlan(s, me); if (c) return c; }
+  const all = plans(s, me, W).sort((a, b) => b.v - a.v);
+  // Slabý hod: zkusí přehodit.
+  if (s.phase === 'assign' && all[0].v < evaluate(s, me, W) + 60) { const c = cardCommands(s).find(x => x.t === 'playCard' && x.card === 'reroll'); if (c) return c; }
+  if (all[0].first.t === 'endTurn' && s.players[me].energy >= RULES.cardCost + 6) { const c = legal.find(x => x.t === 'buyCard'); if (c) return c; }
+  if (level === 'smart') return all[0].first;
+  // Normální bot se občas splete: vezme jednu z dalších dobrých možností.
+  const others = all.filter(x => x.v > all[0].v - 90);
+  return roll < 0.45 ? others[Math.floor((roll / 0.45) * others.length)].first : all[0].first;
 }

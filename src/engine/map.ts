@@ -4,6 +4,7 @@ import type { MapNode, StationMap } from './types';
 export const MAP = raw as unknown as StationMap;
 export const NODES: Record<string, MapNode> = Object.fromEntries(MAP.nodes.map(n => [n.id, n]));
 export const SHAFTS = Object.fromEntries(MAP.shafts.map(s => [s.id, s]));
+export const CRATE_SPOTS = MAP.nodes.filter(n => ['corridor', 'power', 'fragment', 'terminal', 'dock'].includes(n.type)).map(n => n.id);
 export const SHAFT_AT = Object.fromEntries(MAP.shafts.map(s => [s.junction, s]));
 
 /** Počet kroků do Jádra nejkratší cestou; `open` říká, které šachty lze započítat. */

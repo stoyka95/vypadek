@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import { createGame, isLegal, MODULES } from '../engine/engine';
+import { createGame, isLegal, MODULES, SHIFTS } from '../engine/engine';
 import { chooseCommand } from '../engine/bots';
 import { NODES, SHAFTS } from '../engine/map';
+import { CARDS, CONTRACT, EVENTS, KINDS } from '../engine/content';
+import { BADGES, badgesFor, finishGame } from './profile';
 import { canUndoRound, newSession, redo, run, Session, undo, undoRound } from '../engine/session';
 import { TERMINALS } from '../engine/terminals';
 import type { BotLevel, Command, GameEvent, GameOptions, GameState } from '../engine/types';
@@ -10,7 +12,7 @@ import { setSound, sfx, startAudio } from './audio';
 
 export interface LogLine { id: number; player: number | null; text: string; tone?: 'good' | 'bad' | 'ai' }
 export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4 }
-const SAVE = 'vypadek.save.v1', SETTINGS = 'vypadek.settings.v1';
+const SAVE = 'vypadek.save.v2', SETTINGS = 'vypadek.settings.v1';
 
 const store = {
   get<T>(k: string): T | null { try { const s = localStorage.getItem(k); return s ? (JSON.parse(s) as T) : null; } catch { return null; } },
@@ -40,6 +42,11 @@ class Game {
   log: LogLine[] = [];
   private marks: Marks = { steps: [], rounds: [], undone: [] };
   settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, ...store.get<Partial<Settings>>(SETTINGS) };
+  /** Vyhlášení směny čekající na potvrzení. */
+  ceremony: Extract<GameEvent, { e: 'shiftEnded' }> | null = null;
+  private ceremonyDone: (() => void) | null = null;
+  /** Krátké oznámení uprostřed obrazovky. */
+  toast: { id: number; title: string; text: string; color?: string } | null = null;
   board: Board | null = null;
   version = 0;
   private subs = new Set<() => void>();
@@ -91,7 +98,7 @@ class Game {
     startAudio();
     setSound(this.settings.sound);
     this.run++;
-    Object.assign(this, { session, view: session.state, log, marks, busy: false, rolling: null, paused: false, skipping: false });
+    Object.assign(this, { session, view: session.state, log, marks, busy: false, rolling: null, paused: false, skipping: false, ceremony: null, ceremonyDone: null, toast: null });
     if (this.board) { this.board.paused = false; this.board.skipping = false; this.board.sync(session.state, true); this.board.resetView(); }
     this.showBanner(session.state.current);
     this.save();
@@ -100,7 +107,7 @@ class Game {
   }
   quit() {
     this.run++;
-    Object.assign(this, { session: null, view: null, busy: false, rolling: null, paused: false, banner: null, skipping: false });
+    Object.assign(this, { session: null, view: null, busy: false, rolling: null, paused: false, banner: null, skipping: false, ceremony: null, ceremonyDone: null, toast: null });
     if (this.board) { this.board.paused = false; this.board.sync(null); this.board.resetView(); }
     this.emit();
   }
@@ -147,16 +154,50 @@ class Game {
     for (const e of events) {
       if (e.e === 'diceRolled') { this.rolling = e.dice; this.emit(); }
       if (e.e === 'turnStarted') { this.rolling = null; this.view = session.state; this.showBanner(e.player); this.emit(); }
+      this.cheer(e, session.state);
       await this.board?.play(e);
+      if (token !== this.run) return;
+      if (e.e === 'shiftEnded' && !e.last) await this.hold(e);
       if (token !== this.run) return;
     }
     this.view = session.state;
     this.busy = false;
     if (session.state.phase === 'assign') this.rolling = session.state.dice; else this.rolling = null;
     this.board?.sync(session.state);
-    if (session.state.phase === 'over') { sfx.win(); this.endSkip(); }
+    if (session.state.phase === 'over') { sfx.win(); this.endSkip(); finishGame(session.state).forEach(b => this.badge(b)); }
     this.emit();
     await this.botTurn();
+  }
+  private async hold(e: Extract<GameEvent, { e: 'shiftEnded' }>) {
+    const humans = this.session!.state.players.some(p => p.control === 'human');
+    this.endSkip();
+    this.ceremony = e;
+    this.view = { ...this.session!.state, shift: e.shift };
+    this.emit();
+    sfx.win();
+    await new Promise<void>(done => { this.ceremonyDone = done; if (!humans) setTimeout(done, 4000 / this.settings.speed); });
+    this.ceremony = null; this.ceremonyDone = null;
+    this.emit();
+  }
+  closeCeremony() { this.ceremonyDone?.(); }
+  private say2(title: string, text: string, color?: string, ms = 3200) {
+    const id = ++this.lid;
+    this.toast = { id, title, text, color };
+    this.emit();
+    setTimeout(() => { if (this.toast?.id === id) { this.toast = null; this.emit(); } }, ms);
+  }
+  private badge(id: string) { this.say(null, `Odznak: ${BADGES[id].name}`, 'good'); this.say2(`Odznak: ${BADGES[id].name}`, BADGES[id].desc, '#ffc24a', 4200); }
+  /** Oznámení, která si zaslouží pozornost. */
+  private cheer(e: GameEvent, s: GameState) {
+    badgesFor(e, s).forEach(b => this.badge(b));
+    if (this.skipping) return;
+    const n = 'player' in e ? s.players[e.player].name : '';
+    if (e.e === 'uploaded' && e.points) this.say2(`+${e.points}`, `${n} nahrává data${e.sets ? ', úplná sbírka!' : ''}`, '#63d2ff');
+    if (e.e === 'contractDone') this.say2('Zakázka splněna', `${n}: ${CONTRACT[e.id].text} (+${CONTRACT[e.id].points})`, '#6dffb0');
+    if (e.e === 'duelFought') this.say2(`Duel ${e.rolls[0]} : ${e.rolls[1]}`, e.won ? `${n} vítězí nad: ${s.players[e.rival].name}` : `${s.players[e.rival].name} se ubránil`, '#ff8a6a');
+    if (e.e === 'forecast') this.say2('Předpověď', `Příští kolo: ${EVENTS[e.id].name}. ${EVENTS[e.id].desc}`, EVENTS[e.id].color);
+    if (e.e === 'stationEvent') this.say2(EVENTS[e.id].name, `${EVENTS[e.id].desc} Platí 2 kola.`, EVENTS[e.id].color);
+    if (e.e === 'shiftStarted') this.say2(e.shift === SHIFTS ? 'Poslední směna' : `Směna ${e.shift}`, e.shift === SHIFTS ? 'Nahraná data mají hodnotu 150 %.' : 'Šachty se znovu zamkly.', '#ffc24a', 4200);
   }
   private endSkip() { if (!this.skipping) return; this.skipping = false; if (this.board) this.board.skipping = false; }
 
@@ -234,12 +275,21 @@ class Game {
         break;
       case 'shaftHacked': this.say(e.player, `${n} odemyká: ${SHAFTS[e.shaft].name}`, 'good'); break;
       case 'tollPaid': this.say(e.player, `${n} platí mýtné, vybírá ${s.players[e.owner].name}`); break;
-      case 'fragment': this.say(e.player, `${n} získává data +${e.delta}`, 'good'); break;
+      case 'fragment': this.say(e.player, `${n} získává ${KINDS[e.kind].name.toLowerCase()} +${e.delta}`, 'good'); break;
       case 'interference': if (e.result === 'stalled') this.say(e.player, `${n} uvázl v rušení`, 'bad'); if (e.result === 'shielded') this.say(e.player, `${n}: stínění drží`, 'good'); break;
       case 'terminalResolved': { const o = TERMINALS[e.terminal][e.option]; this.say(e.player, `${n}: ${o.label}`); this.say(null, o.after, 'ai'); break; }
       case 'moduleBought': this.say(e.player, `${n} montuje ${MODULES[e.module].name.toLowerCase()}`, 'good'); break;
-      case 'arrived': this.say(e.player, `${n} je v Jádru (${e.rank}. místo)`, 'good'); break;
-      case 'finalRound': this.say(null, 'Jádro otevřeno. Dohrává se poslední kolo.', 'ai'); break;
+      case 'uploaded': this.say(e.player, `${n} nahrává data za ${e.points} b.`, 'good'); break;
+      case 'contractDone': this.say(e.player, `${n} plní zakázku: ${CONTRACT[e.id].text}`, 'good'); break;
+      case 'combo': if (e.n >= 3) this.say(e.player, `${n}: série ${e.n}×`, 'good'); break;
+      case 'crate': this.say(e.player, e.card ? `${n} bere zásilku: ${CARDS[e.card].name}` : `${n} bere zásilku, ruka je plná`, 'good'); break;
+      case 'cardPlayed': this.say(e.player, `${n} hraje: ${CARDS[e.card].name}${e.target === undefined ? '' : ' na: ' + s.players[e.target].name}`); break;
+      case 'cardBought': this.say(e.player, `${n} kupuje kartu`); break;
+      case 'overclocked': this.say(e.player, `${n} přetaktoval pohon, +1 pole`); break;
+      case 'duelFought': this.say(e.player, e.won ? `${n} vyhrává duel (${e.rolls.join(':')})` : `${n} prohrává duel (${e.rolls.join(':')})`, e.won ? 'good' : 'bad'); break;
+      case 'stationEvent': this.say(null, `${EVENTS[e.id].name}: ${EVENTS[e.id].desc}`, 'ai'); break;
+      case 'shiftEnded': this.say(null, `Konec směny ${e.shift}.`, 'ai'); break;
+      case 'relief': this.say(e.player, `${n} dostává nouzový příděl`, 'good'); break;
       case 'overseerMoved': this.say(null, e.darkened.length ? `Správce zhasíná pole: ${e.darkened.length}` : 'Správce poslouchá.', 'bad'); break;
     }
   }

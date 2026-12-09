@@ -1,5 +1,6 @@
+// SMENA=14 udává počet kol ve směně.
 // npm run sim -- [počet her] [boti oddělení čárkou] [spravce] [rotace]
-import { apply, createGame, ranking, scores } from '../src/engine/engine';
+import { apply, createGame, ranking } from '../src/engine/engine';
 import { chooseCommand, TUNE } from '../src/engine/bots';
 import type { BotLevel, GameState } from '../src/engine/types';
 
@@ -9,45 +10,36 @@ const overseer = process.argv.includes('spravce');
 const rotate = process.argv.includes('rotace');
 const zero = () => bots.map(() => 0);
 const wins = zero(), pts = zero(), seatWins = zero();
-const routes: Record<string, number> = {}, hacks: Record<string, number> = {}, mods: Record<string, number> = {}, terms: Record<string, number> = {};
-const inc = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
-let turns = 0, rounds = 0, firstWins = 0, frag = 0, en = 0, rank = 0, stalls = 0, tolls = 0;
+const tally: Record<string, number> = {}, counts: Record<string, number> = {};
+const inc = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+let rounds = 0, lead1 = 0, lead2 = 0, gap = 0;
 const t0 = Date.now();
 for (let g = 0; g < games; g++) {
-  // Pořadí botů se střídá, aby síla úrovně nesplynula s výhodou prvního na tahu.
   const order = bots.map((_, i) => (rotate ? (i + g) % bots.length : i));
-  let s: GameState = createGame({ seed: 1000 + g * 7, overseer, players: order.map(i => ({ name: `${i}`, control: bots[i] })) });
+  let s: GameState = createGame({ seed: 1000 + g * 7, overseer, shiftLen: Number(process.env.SMENA ?? 14), players: order.map(i => ({ name: `${i}`, control: bots[i] })) });
   if (process.env.T) JSON.parse(process.env.T).forEach((w: never, k: number) => { TUNE[order.indexOf(k)] = w; });
   for (let n = 0; s.phase !== 'over'; n++) {
-    if (n > 5000) throw new Error('Hra neskončila');
+    if (n > 20000) throw new Error('Hra neskončila');
     const r = apply(s, chooseCommand(s, s.players[s.current].control as BotLevel));
     for (const e of r.events) {
-      if (e.e === 'shaftHacked') inc(hacks, e.shaft);
-      if (e.e === 'moduleBought') inc(mods, e.module);
-      if (e.e === 'terminalResolved') inc(terms, e.terminal + e.option);
-      if (e.e === 'moved' && /^[HAS]\d-1$/.test(e.to)) inc(routes, e.to.slice(0, 2));
-      if (e.e === 'turnStarted') turns++;
-      if (e.e === 'stall') stalls++;
-      if (e.e === 'tollPaid') tolls++;
+      inc(counts, e.e === 'cardPlayed' ? 'karta ' + e.card : e.e === 'moduleBought' ? 'modul ' + e.module : e.e === 'contractDone' ? 'zakázka ' + e.id : e.e === 'moved' && /^[HAS]\d-1$/.test(e.to) ? 'větev ' + e.to.slice(0, 2) : e.e);
     }
     s = r.state;
   }
   rounds += s.round;
-  const top = ranking(s)[0];
-  wins[order[top.player]]++;
-  seatWins[top.player]++;
-  if (top.arrival === 0) firstWins++;
-  scores(s).forEach(x => { pts[order[x.player]] += x.total; frag += x.fragments; en += x.energy; rank += x.rank; });
+  const top = ranking(s);
+  wins[order[top[0].id]]++; seatWins[top[0].id]++;
+  gap += top[0].score - top[1].score;
+  const best = (n: number) => s.history[n].indexOf(Math.max(...s.history[n]));
+  if (best(s.shiftLen - 1) === top[0].id) lead1++;
+  if (best(2 * s.shiftLen - 1) === top[0].id) lead2++;
+  for (const p of s.players) { pts[order[p.id]] += p.score; for (const [k, v] of Object.entries(p.tally)) inc(tally, k, v); inc(tally, 'sestupů', p.descents); }
 }
 const pc = (n: number) => `${((100 * n) / games).toFixed(1)} %`;
-const dump = (o: Record<string, number>) => Object.entries(o).sort().map(([k, v]) => `${k} ${(v / games).toFixed(2)}`).join(', ');
-const per = (n: number) => (n / games / bots.length).toFixed(2);
-console.log(`${games} her, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-bots.forEach((b, i) => console.log(`  ${b.padEnd(7)} výhry ${pc(wins[i])}, průměr ${(pts[i] / games).toFixed(2)} b.`));
+const dump = (o: Record<string, number>, d: number, dec: number) => Object.entries(o).sort().map(([k, v]) => `${k} ${(v / d).toFixed(dec)}`).join(', ');
+console.log(`${games} her, ${((Date.now() - t0) / 1000).toFixed(1)} s, kol ${(rounds / games).toFixed(1)}`);
+bots.forEach((b, i) => console.log(`  ${b.padEnd(7)} výhry ${pc(wins[i])}, průměr ${(pts[i] / games).toFixed(0)} b.`));
 console.log(`Výhry podle pozice u stolu: ${seatWins.map(pc).join(', ')}`);
-console.log(`Kol: ${(rounds / games).toFixed(1)}, tahů: ${(turns / games).toFixed(1)}, vyhrál první v Jádru: ${pc(firstWins)}`);
-console.log(`Na hráče: fragmenty ${per(frag)}, body za pořadí ${per(rank)}, body za energii ${per(en)}, stání ${per(stalls)}; mýtné na hru ${(tolls / games).toFixed(2)}`);
-console.log('Hacky na hru:', dump(hacks));
-console.log('Větve:', dump(routes));
-console.log('Moduly:', dump(mods));
-console.log('Terminály:', dump(terms));
+console.log(`Vedoucí po 1. směně vyhrál ${pc(lead1)}, po 2. směně ${pc(lead2)}; náskok vítěze ${(gap / games).toFixed(0)} b.`);
+console.log('Body na hráče:', dump(tally, games * bots.length, 1));
+console.log('Událostí na hru:', dump(counts, games, 2));

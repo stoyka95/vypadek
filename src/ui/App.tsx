@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board } from '../board/board';
 import { PLAYER_COLORS } from '../board/iso';
-import { branches } from '../engine/engine';
+import { branches, hackCost } from '../engine/engine';
 import { NODES, SHAFT_AT, SHAFTS } from '../engine/map';
 import type { GameState } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { Console } from './Console';
 import { Icon, IconButton } from './Icon';
-import { Banner, EndScreen, LogPanel, Operators, PauseVeil, TerminalDialog } from './Hud';
+import { Banner, LogPanel, Operators, PauseVeil, TerminalDialog } from './Hud';
 import { RulesDialog, SettingsDialog } from './Dialogs';
+import { Ceremony, EndScreen, Goals, ShiftBar, Toast } from './Score';
 import { Setup } from './Setup';
 import { fieldAt } from './text';
 
@@ -20,7 +21,7 @@ export function branchChoices(s: GameState): Choice[] {
     const n = NODES[node];
     if (n.route !== 'shaft') return { node, label: n.route === 'main' ? 'Hlavní chodba' : 'Archivní křídlo' };
     const x = SHAFTS[n.shaft!], owner = s.owners[x.id];
-    if (owner === undefined) return { node, shaft: x.id, hack: true, label: `${x.name}: hack za ${x.cost}`, disabled: p.energy < x.cost ? `Chybí ${x.cost - p.energy} energie` : undefined };
+    if (owner === undefined) return { node, shaft: x.id, hack: true, label: `${x.name}: hack za ${hackCost(s, x.id)}`, disabled: p.energy < hackCost(s, x.id) ? `Chybí ${hackCost(s, x.id) - p.energy} energie` : undefined };
     if (owner === p.id) return { node, shaft: x.id, label: `${x.name}: průchod zdarma` };
     return { node, shaft: x.id, label: `${x.name}: mýtné 1`, disabled: open.includes(node) ? undefined : 'Nemáš na mýtné' };
   });
@@ -56,8 +57,8 @@ export function App() {
   useEffect(() => {
     if (!board) return;
     board.attract = !s;
-    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 104, b: consoleH } : { l: 60, r: 26, t: 58, b: 8 });
-  }, [board, s, small, consoleH]);
+    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 150, b: consoleH } : size.w > 1180 ? { l: 150, r: 190, t: 96, b: 4 } : { l: 60, r: 26, t: 96, b: 8 });
+  }, [board, s, small, consoleH, size.w]);
 
   // Cíle na rozcestí jsou vidět i klikatelné přímo na plánu.
   const picking = g.canAct && s?.phase === 'branch';
@@ -98,7 +99,7 @@ export function App() {
       {s && (
         <>
           <header className="topbar">
-            <div className="brand"><span className="brand-name">VÝPADEK</span><span className="round" data-testid="round">kolo {s.round}{s.finalRound ? ', poslední' : ''}</span></div>
+            <div className="brand"><span className="brand-name">VÝPADEK</span><span className="round" data-testid="round">kolo {s.round}</span></div>
             <div className="tools" role="toolbar" aria-label="Ovládání hry">
               <IconButton icon="undo" label="Zpět o krok (Z)" id="undo" disabled={!g.canUndo} onClick={() => g.undo()} />
               <IconButton icon="redo" label="Znovu (Y)" id="redo" disabled={!g.canRedo} onClick={() => g.redo()} />
@@ -115,6 +116,8 @@ export function App() {
             </div>
           </header>
           <Operators s={s} />
+          <ShiftBar s={s} />
+          {!small && <Goals s={s} />}
           {!small && <LogPanel />}
           {!(s.phase === 'over' && !g.busy) && <Console board={board} onHeight={setConsoleH} />}
           <div ref={tags} className="tags">
@@ -127,6 +130,8 @@ export function App() {
           </div>
           {tip && !picking && <Tip tip={tip} s={s} w={size.w} />}
           <Banner />
+          <Toast />
+          <Ceremony />
           <TerminalDialog />
           {g.paused && !dialog && <PauseVeil onQuit={() => g.quit()} />}
           {s.phase === 'over' && !g.busy && <EndScreen s={s} />}
@@ -143,7 +148,8 @@ function Tip({ tip, s, w }: { tip: { node: string; x: number; y: number }; s: Ga
   return (
     <div className="tip" style={{ left: Math.min(Math.max(tip.x, 120), w - 120), top: tip.y }}>
       <b>{f.name}</b><span>{f.desc}</span>
-      {x && <span>{s.owners[x.id] === undefined ? `${x.name} je zamčená, hack stojí ${x.cost}.` : `${x.name} patří: ${s.players[s.owners[x.id]].name}.`}</span>}
+      {s.crates.some(c => c.node === tip.node) && <span>Zásilka s kartou. Stačí projít.</span>}
+      {x && <span>{s.owners[x.id] === undefined ? `${x.name} je zamčená, hack stojí ${hackCost(s, x.id)}.` : `${x.name} patří: ${s.players[s.owners[x.id]].name}.`}</span>}
     </div>
   );
 }

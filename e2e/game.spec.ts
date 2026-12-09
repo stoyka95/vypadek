@@ -11,8 +11,8 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(async ({ page }) => { expect((page as Page & { errors?: string[] }).errors).toEqual([]); });
 
-async function start(page: Page, seed: number, opts: { humans?: number[]; overseer?: boolean; players?: number } = {}) {
-  await page.goto(`/?seed=${seed}`);
+async function start(page: Page, seed: number, opts: { humans?: number[]; overseer?: boolean; players?: number; kol?: number } = {}) {
+  await page.goto(`/?seed=${seed}&kol=${opts.kol ?? 14}`);
   if (opts.players === 4) await id(page, 'add').click();
   if (opts.players === 2) await id(page, 'remove-2').click();
   for (const h of opts.humans ?? []) await id(page, `control-${h}`).selectOption('human');
@@ -24,12 +24,13 @@ async function start(page: Page, seed: number, opts: { humans?: number[]; overse
 }
 /** Počká, až je na tahu člověk a nic neběží. */
 async function ready(page: Page) {
-  await expect.poll(async () => (await id(page, 'end').isVisible()) || !(await page.getByText(/Bot rozhoduje|Probíhá tah|Kostky hledají/).isVisible()), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await id(page, 'end').isVisible()) || (await id(page, 'ceremony').isVisible()) || !(await page.getByText(/Bot rozhoduje|Probíhá tah|Kostky hledají/).isVisible()), { timeout: 30_000 }).toBe(true);
 }
 /** Odehraje jedno rozhodnutí člověka. Vrací false, když hra skončila. */
 async function decide(page: Page, prefer: 'shaft' | 'archive' | 'main'): Promise<boolean> {
   await ready(page);
   if (await id(page, 'end').isVisible()) return false;
+  if (await id(page, 'ceremony').isVisible()) { await id(page, 'next-shift').click(); await expect(id(page, 'ceremony')).toHaveCount(0); return true; }
   const tryClick = async (t: string) => {
     const b = id(page, t);
     if (!(await b.isVisible()) || !(await b.isEnabled())) return false;
@@ -37,7 +38,8 @@ async function decide(page: Page, prefer: 'shaft' | 'archive' | 'main'): Promise
     return true;
   };
   switch (await phase(page)) {
-    case 'roll': await id(page, 'roll').click(); break;
+    case 'duel': await id(page, 'duel-go').click(); break;
+    case 'roll': for (const c of ['charge', 'magnet', 'backup']) if (await tryClick(`card-${c}`)) return true; await id(page, 'roll').click(); break;
     case 'assign': if (!(await tryClick('assign-1'))) await id(page, 'assign-0').click(); break;
     case 'branch': if (!(await tryClick(`branch-${prefer}`))) await id(page, 'branch-main').click(); break;
     case 'interference': await id(page, 'pay').click(); break;
@@ -49,12 +51,12 @@ async function decide(page: Page, prefer: 'shaft' | 'archive' | 'main'): Promise
 
 for (const [prefer, seed] of [['shaft', 11], ['archive', 12], ['main', 13]] as const) {
   test(`celá hra člověk proti botům, cesta: ${prefer}`, async ({ page }, info) => {
-    test.setTimeout(240_000);
-    await start(page, seed, { overseer: prefer === 'main' });
+    test.setTimeout(400_000);
+    await start(page, seed, { overseer: prefer === 'main', kol: 5 });
     let n = 0;
     while (await decide(page, prefer)) {
       if (++n === 14) await page.screenshot({ path: info.outputPath('uprostred.png') });
-      expect(n).toBeLessThan(250);
+      expect(n).toBeLessThan(400);
     }
     await expect(id(page, 'winner')).not.toBeEmpty();
     await page.waitForTimeout(900);
@@ -81,7 +83,7 @@ test('hod, přiřazení, zpět a znovu: kostky se nepřehodí', async ({ page })
   await expect(id(page, 'assign-0')).toBeVisible();
   await expect(moves).toHaveCount(0);
   expect(await dice()).toEqual(before);
-  await expect(id(page, 'energy-0')).toHaveText('2');
+  await expect(id(page, 'energy-0')).toHaveText('1');
   await id(page, 'redo').click();
   await expect(id(page, 'energy-0')).toHaveText(energy!);
   await expect(moves).toHaveCount(1);
@@ -97,7 +99,7 @@ test('kostka jde přetáhnout na pohyb i na energii', async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(slot.x + slot.width / 2, slot.y + slot.height / 2, { steps: 6 });
   await page.mouse.up();
-  await expect(id(page, 'energy-0')).toHaveText(String(2 + Math.ceil(other / 2)), { timeout: 8000 });
+  await expect(id(page, 'energy-0')).toHaveText(String(1 + Math.ceil(other / 2)), { timeout: 8000 });
 });
 
 test('větev jde zvolit i kliknutím na popisek v plánu', async ({ page }) => {
@@ -117,7 +119,7 @@ test('pauza zastaví boty a hra přežije obnovení stránky', async ({ page }) 
   for (let n = 0; n < 12 && (await phase(page)) !== 'busy'; n++) await decide(page, 'main');
   await id(page, 'pause').click();
   await expect(id(page, 'paused')).toBeVisible();
-  const snap = () => page.evaluate(() => localStorage.getItem('vypadek.save.v1'));
+  const snap = () => page.evaluate(() => localStorage.getItem('vypadek.save.v2'));
   const a = await snap();
   await page.waitForTimeout(1500);
   expect(await snap()).toBe(a);
@@ -136,6 +138,7 @@ test('hot-seat čtyř lidí a ovládání klávesnicí', async ({ page }) => {
     await ready(page);
     seen.add((await id(page, 'console').getAttribute('data-player'))!);
     const f = await phase(page);
+    if (f === 'busy') continue;
     await page.keyboard.press(f === 'roll' || f === 'action' ? 'Space' : '1');
     await page.waitForTimeout(150);
   }
@@ -149,6 +152,15 @@ test('přeskočení dožene tahy botů', async ({ page }) => {
     else await decide(page, 'main');
   }
   await expect(id(page, 'round')).toHaveText('kolo 2');
+});
+
+test('délka hry jde zvolit a směna je vidět', async ({ page }) => {
+  await page.goto('/');
+  await id(page, 'length').selectOption('long');
+  await id(page, 'start').click();
+  await expect(id(page, 'shift')).toHaveText('Směna 1 ze 3');
+  await expect(id(page, 'contract')).toHaveCount(2);
+  expect(await page.locator('.shift-steps i').count()).toBeGreaterThan(18);
 });
 
 test('pravidla a nastavení jdou otevřít a zavřít', async ({ page }) => {

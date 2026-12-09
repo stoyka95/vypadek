@@ -1,4 +1,5 @@
 const P: Record<string, string> = {
+  gem: 'M12 3l6 9-6 9-6-9z', cards: 'M4 6h10v14H4zM10 6V3h10v14h-6', medal: 'M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.500 9.200l5.900-.8z',
   undo: 'M8 5 4 9l4 4M4 9h9a6 6 0 0 1 0 12H9', redo: 'm16 5 4 4-4 4m4-4h-9a6 6 0 0 0 0 12h4',
   round: 'M4 12a8 8 0 1 0 3-6.2M4 4v5h5M12 8v4l3 2', pause: 'M8 5v14M16 5v14', play: 'M7 4v16l13-8z', skip: 'M5 5v14l9-7zM18 5v14',
   fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', sound: 'M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11', mute: 'M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6',

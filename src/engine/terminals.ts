@@ -35,14 +35,53 @@ const list: Terminal[] = [
     text: 'Děkuji, že jste přišli. Dveře na vás čekaly. Než vejdete, mohu vám něco svěřit. Něco to bude stát.',
     A: { label: 'Vzít si to', cmd: 'prijmout', effect: { energy: -3, fragments: 2 }, after: 'Přeneseno. Prosím, neotevírejte to uvnitř.' },
     B: { label: 'Mlčet', cmd: 'mlcet', effect: { energy: 1 }, after: 'I to je odpověď. Uložena.' } },
+  { id: 't9', title: 'Záznam 058, jídelna',
+    text: 'Na výdejním pultu je prostřeno pro dvanáct. Jídlo je ještě teplé. Stanice má podle evidence nula obyvatel.',
+    A: { label: 'Vzít si porci', cmd: 'vzit', effect: { energy: 3 }, after: 'Chutnalo to jako domov. Nevíš, čí.' },
+    B: { label: 'Prohledat talíře', cmd: 'hledat', effect: { energy: -1, fragments: 1 }, after: 'Pod dvanáctým talířem leží nosič s tvým jménem.' } },
+  { id: 't10', title: 'Ubikace 7, interkom',
+    text: 'Z interkomu se ozývá dýchání. Když zadržíš dech, přestane taky.',
+    A: { label: 'Promluvit', cmd: 'mluvit', effect: { boost: 3, stall: false }, after: 'Hlas ti poradil zkratku. Znal i tu, kterou jsi neviděl.' },
+    B: { label: 'Přestřihnout kabel', cmd: 'strihnout', effect: { energy: 2 }, after: 'Kabel nikam nevedl.' } },
+  { id: 't11', title: 'Laboratoř 9, kontrola vzorků',
+    text: 'Vzorek 31 je označen jako ztracený. Vzorek 32 je označen jako ten, kdo ho našel.',
+    A: { label: 'Vzít vzorek 32', cmd: 'vzit', effect: { energy: -2, fragments: 2 }, after: 'Schránka je lehčí, než by měla být. Něco uvnitř se přelévá.' },
+    B: { label: 'Zapsat ztrátu', cmd: 'zapsat', effect: { energy: 2 }, after: 'Evidence opravena. Vzorek 33 děkuje.' } },
+  { id: 't12', title: 'Pozorovna, kamera 4',
+    text: 'Kamera 4 ukazuje chodbu, ve které stojíš. Na záznamu jsou s tebou ostatní. Stojí blízko a nehýbou se.',
+    A: { label: 'Vypnout jim světla', cmd: 'zhasnout', effect: { others: -2 }, after: 'Obraz zčernal. Slyšíš, jak někdo zakopl.' },
+    B: { label: 'Sledovat záznam', cmd: 'sledovat', effect: { fragments: 1, stall: true }, after: 'Záznam má čas o hodinu napřed. Uložen.' } },
+  { id: 't13', title: 'Strojovna, hlášení poruchy',
+    text: 'Porucha opravena dřív, než nastala. Technik prosí, abyste ji teď způsobili.',
+    A: { label: 'Způsobit poruchu', cmd: 'rozbit', effect: { energy: 4, others: -1 }, after: 'Všechno sedí. Děkujeme za spolupráci.' },
+    B: { label: 'Nechat to běžet', cmd: 'nechat', effect: { boost: 2 }, after: 'Technik si povzdechl. Byl tu celou dobu.' } },
+  { id: 't14', title: 'Sklad, inventura',
+    text: 'Skladem prošlo 311 beden. Zůstalo jich 312. Přebytečná bedna se při počítání posouvá.',
+    A: { label: 'Otevřít ji', cmd: 'otevrit', effect: { energy: -1, fragments: 1 }, after: 'Uvnitř je menší bedna a v ní data.' },
+    B: { label: 'Odejít', cmd: 'odejit', effect: { energy: 1, boost: 1 }, after: 'Cestou ven jich napočítáš 313.' } },
+  { id: 't15', title: 'Správce, dotazník spokojenosti',
+    text: 'Jak jste spokojeni s pobytem? Odpovězte pravdivě. Vaše tepová frekvence už odpověděla.',
+    A: { label: 'Spokojen', cmd: 'ano', effect: { energy: 3 }, after: 'Těší nás to. Pobyt byl prodloužen.' },
+    B: { label: 'Nespokojen', cmd: 'ne', effect: { fragments: 1, energy: -2 }, after: 'Stížnost uložena mezi ostatní. Můžete si je přečíst.' } },
+  { id: 't16', title: 'Předsíň Jádra, druhá návštěva',
+    text: 'Už jste tu byli. Tehdy jste odmítli. Nebo přijali. Záznam je na tomto místě poškozen.',
+    A: { label: 'Zkusit to znovu', cmd: 'znovu', effect: { energy: -3, fragments: 2 }, after: 'Tentokrát to přijalo vás.' },
+    B: { label: 'Projít mlčky', cmd: 'projit', effect: { energy: 2 }, after: 'Dveře vás poznaly a nic neřekly.' } },
 ];
+/** Při každém dalším sestupu čekají na terminálech jiné záznamy. */
+export function terminalFor(base: string, descents: number): string {
+  const n = Number(base.slice(1));
+  if (n === 8) return descents % 2 ? 't16' : 't8';
+  const pool = list.filter(t => t.id !== 't8' && t.id !== 't16');
+  return pool[(n - 1 + descents * 7) % pool.length].id;
+}
 export const TERMINALS: Record<string, Terminal> = Object.fromEntries(list.map(t => [t.id, t]));
 
 export function describeEffect(x: Effect): string {
   const p: string[] = [];
   const sg = (n: number) => (n > 0 ? `+${n}` : `−${-n}`);
   if (x.energy) p.push(`${sg(x.energy)} energie`);
-  if (x.fragments) p.push(`${sg(x.fragments)} ${x.fragments > 1 ? 'fragmenty' : 'fragment'}`);
+  if (x.fragments) p.push(`${sg(x.fragments)} ${x.fragments > 1 ? 'datové nosiče' : 'datový nosič'}`);
   if (x.boost) p.push(`příští pohyb ${sg(x.boost)}`);
   if (x.others) p.push(`soupeři ${sg(x.others)} energie`);
   if (x.stall) p.push('příští tah bez pohybu');

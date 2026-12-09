@@ -1,5 +1,5 @@
-import { fieldType, RULES, stepsFor } from '../engine/engine';
-import { MAP, NODES, SHAFTS } from '../engine/map';
+import { fieldType, hackCost, RULES, stepsFor } from '../engine/engine';
+import { MAP, NODES } from '../engine/map';
 import type { Control, FieldType, GameState } from '../engine/types';
 
 export const FIELD: Record<FieldType, { name: string; desc: string }> = {
@@ -8,13 +8,13 @@ export const FIELD: Record<FieldType, { name: string; desc: string }> = {
   junction: { name: 'Rozcestí', desc: 'Vybíráš větev: chodba, archiv, nebo šachta.' },
   power: { name: 'Napájecí uzel', desc: `+${RULES.power} energie.` },
   terminal: { name: 'Terminál', desc: 'Záznam s volbou A nebo B.' },
-  fragment: { name: 'Datový fragment', desc: '+1 fragment, tedy bod na konci.' },
-  interference: { name: 'Rušení', desc: 'Zaplatíš 1 energii, nebo příští tah stojíš.' },
-  dock: { name: 'Servisní dok', desc: `Modul za ${RULES.dockCost} energie.` },
-  core: { name: 'Jádro', desc: `Cíl. Body za pořadí: ${RULES.rank.join(', ')}.` },
+  fragment: { name: 'Datové pole', desc: 'Vezmeš data. V Jádru za ně je 100 bodů, za tři různá +200.' },
+  interference: { name: 'Rušení', desc: `Zaplatíš ${RULES.noise} energie, nebo příští tah stojíš.` },
+  dock: { name: 'Servisní dok', desc: 'Moduly a karty za energii.' },
+  core: { name: 'Jádro', desc: `Nahraješ data, dostaneš ${RULES.descent} bodů a vrátíš se na start.` },
 };
 export const CONTROL: Record<Control, string> = { human: 'Člověk', easy: 'Bot snadný', normal: 'Bot normální', smart: 'Bot chytrý' };
-export const ROUTE = { main: ['Hlavní chodba', 'Napájecí uzly, žádné rušení'], archive: ['Archivní křídlo', 'Datové fragmenty a rušení'], shaft: ['Šachta', 'Nejkratší cesta'] } as const;
+export const ROUTE = { main: ['Hlavní chodba', 'Napájecí uzly, žádné rušení'], archive: ['Archivní křídlo', 'Data a rušení'], shaft: ['Šachta', 'Nejkratší cesta'] } as const;
 
 export function plural(n: number, one: string, few: string, many: string): string {
   return n === 1 ? one : n >= 2 && n <= 4 ? few : many;
@@ -31,13 +31,13 @@ export function reach(s: GameState, die: number, energyGain: number): { nodes: s
       const x = NODES[n].shaft;
       if (x && !NODES[id].shaft) {
         const owner = s.owners[x];
-        if (owner === undefined ? energy < SHAFTS[x].cost : owner !== p.id && energy < RULES.toll) continue;
+        if (owner === undefined ? energy < hackCost(s, x) : owner !== p.id && energy < RULES.toll) continue;
       }
       nodes.add(n);
       go(n, left - 1);
     }
   };
-  const steps = stepsFor(p, die);
+  const steps = stepsFor(p, die, s);
   if (steps > 0) go(p.node, steps);
   ends.forEach(e => nodes.delete(e));
   return { nodes: [...nodes], ends: [...ends] };

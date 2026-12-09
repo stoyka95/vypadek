@@ -76,5 +76,10 @@ export const sfx = {
   key: () => tone(1500 + Math.random() * 400, 0.015, 0.018, 'square'),
   alarm: () => { [0, 0.45].forEach(d => tone(330, 0.36, 0.12, 'sawtooth', 220, d)); },
   arrive: () => { [110, 165, 220, 330, 440].forEach((f, i) => tone(f, 2, 0.09, 'sine', undefined, i * 0.1)); hiss(1.2, 0.2, 500); },
+  combo: (n: number) => { for (let i = 0; i < 3; i++) tone(392 * 2 ** ((Math.min(n, 8) * 2 + i * 4) / 12), 0.16, 0.07, 'triangle', undefined, i * 0.06); },
+  contract: () => { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.35, 0.09, 'triangle', undefined, i * 0.08)); },
+  gift: () => { [659, 880, 1318, 1760].forEach((f, i) => tone(f, 0.28, 0.07, 'sine', undefined, i * 0.06)); hiss(0.15, 0.15, 5000); },
+  card: () => { hiss(0.18, 0.25, 3600); tone(300, 0.3, 0.1, 'sine', 900); },
+  drop: () => tone(900, 0.4, 0.06, 'sine', 300),
   win: () => { [220, 277, 330, 440, 554].forEach((f, i) => tone(f, 2.4, 0.08, 'triangle', undefined, i * 0.16)); },
 };

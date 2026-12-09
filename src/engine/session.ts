@@ -8,8 +8,8 @@ export const newSession = (state: GameState): Session => ({ state, past: [], fut
 
 export function run(s: Session, c: Command): { session: Session; events: GameEvent[] } {
   const { state, events } = apply(s.state, c);
-  // Hod a konec tahu jsou hranice: přes ně se vracet nedá, jinak by šlo přehodit kostky.
-  const boundary = c.t === 'rollDice' || c.t === 'endTurn';
+  // Vše, co sáhne na náhodu (hod, duel, přehození), a konec tahu jsou hranice: zpět přes ně nejde.
+  const boundary = c.t === 'endTurn' || state.rng !== s.state.rng;
   const startsHuman = c.t === 'endTurn' && state.phase === 'roll' && state.players[state.current].control === 'human';
   return {
     session: {

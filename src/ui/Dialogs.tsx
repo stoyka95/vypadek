@@ -20,33 +20,38 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Pravidla" onClose={onClose} id="rules-dialog">
       <div className="rules">
-        <p>Dostaň se k Jádru stanice a odnes co nejvíc dat. Nevyhrává ten nejrychlejší, ale ten s nejvíc body.</p>
+        <p>Sbírej data, dones je k Jádru a nahraj je. Pak se kapslí vracíš na start a sestupuješ znovu. Hra má tři směny a vyhrává nejvíc bodů.</p>
         <h3>Tvůj tah</h3>
         <ol>
-          <li>Hoď dvěma kostkami.</li>
-          <li>Jednu použij na pohyb. Druhá tě nabije: polovina hodnoty nahoru, tedy 1 až 3 energie.</li>
+          <li>Hoď dvěma kostkami. Předtím můžeš zahrát kartu (jednu za tah).</li>
+          <li>Jedna kostka je pohyb, druhá nabíjí: polovina nahoru, tedy 1 až 3 energie.</li>
+          <li>Chybí krok k dobrému poli? Přetaktuj: +1 pole za {RULES.clock} energie.</li>
           <li>Na rozcestí vyber větev. Vyhodnotí se pole, na kterém skončíš.</li>
-          <li>Utrať energii, pokud je za co, a ukonči tah.</li>
         </ol>
+        <h3>Za co jsou body</h3>
+        <dl>
+          <dt className="fragment">Data</dt><dd>{RULES.data} bodů za kus, ale až po nahrání v Jádru. Do té doby ti je může někdo vzít.</dd>
+          <dt>Sbírka</dt><dd>Obraz, zvuk a vzorek nahrané spolu: +{RULES.set}. Každý sektor má jiný druh.</dd>
+          <dt>Sestup</dt><dd>{RULES.descent} za dosažení Jádra, první ve směně +{RULES.first}.</dd>
+          <dt>Série</dt><dd>Konči každý tah na jiném užitečném poli. Od druhého v řadě 20 až 50 bodů za tah.</dd>
+          <dt>Zakázky</dt><dd>Vždy máš dvě. Za splněnou 150 až 250 bodů a hned přijde nová.</dd>
+          <dt>Vyznamenání</dt><dd>Na konci směny dvakrát +{RULES.award}. O co se hraje, víš předem.</dd>
+          <dt>Poslední směna</dt><dd>Nahraná data mají hodnotu 150 %. Nenahraná jsou na konci za {RULES.leftData}.</dd>
+        </dl>
         <h3>Pole</h3>
         <dl>
           <dt className="power">Napájecí uzel</dt><dd>+{RULES.power} energie</dd>
           <dt className="terminal-f">Terminál</dt><dd>Záznam a volba A nebo B. Následky vidíš předem.</dd>
-          <dt className="fragment">Datový fragment</dt><dd>Bod na konci hry. Leží jen v archivech.</dd>
-          <dt className="interference">Rušení</dt><dd>Zaplať 1 energii, nebo příští tah stojíš.</dd>
-          <dt className="dock">Servisní dok</dt><dd>Za {RULES.dockCost} energie modul: {Object.values(MODULES).map(m => `${m.name.toLowerCase()} (${m.desc})`).join(', ')}.</dd>
+          <dt className="interference">Rušení</dt><dd>Zaplať {RULES.noise} energie, nebo příští tah stojíš.</dd>
+          <dt className="dock">Servisní dok</dt><dd>Moduly: {Object.values(MODULES).map(m => `${m.name.toLowerCase()} (${m.desc})`).join(', ')}. Každý další stojí o 1 energii víc.</dd>
+          <dt>Zásilka</dt><dd>Žlutá bedna s kartou. Stačí přes ni projít.</dd>
         </dl>
+        <h3>Soupeři</h3>
+        <p>Skončíš-li na poli se soupeřem, můžeš ho vyzvat na duel. Vyšší hod bere data a 50 bodů, remíza patří vyzyvateli. Na startu a v Jádru se nebojuje.</p>
         <h3>Šachty</h3>
-        <p>Nejkratší cesta, ale zamčená. Kdo zaplatí hack, stává se majitelem a chodí zdarma. Ostatní mu za průchod platí {RULES.toll} energii.</p>
-        <h3>Konec a body</h3>
-        <p>Když první operátor dorazí do Jádra, kolo se dohraje. Pak se sčítá:</p>
-        <ul>
-          <li>1 bod za každý fragment</li>
-          <li>{RULES.rank.slice(0, 3).join(', ')} bodů za pořadí v Jádru</li>
-          <li>1 bod za každé {RULES.energyPerPoint} zbylé energie</li>
-        </ul>
-        <h3>Správce</h3>
-        <p>Volitelná varianta. Po každém kole projde hlavní chodbou o 1 až 3 pole a co mine, to zhasne a změní se v rušení.</p>
+        <p>Nejkratší cesta, ale zamčená. Kdo zaplatí hack, vlastní ji do konce směny. Ostatní mu platí {RULES.toll} energii.</p>
+        <h3>Události a Správce</h3>
+        <p>Události stanice se ohlašují kolo předem. Volitelný Správce po každém kole zhasíná část hlavní chodby.</p>
         <h3>Klávesy</h3>
         <p>Mezerník potvrdí, 1 až 4 vybírá možnost, Z vrátí krok, Y ho zopakuje, P pauza, S přeskočí animaci, M zvuk.</p>
       </div>

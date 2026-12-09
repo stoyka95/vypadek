@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Board } from '../board/board';
 import { PLAYER_COLORS } from '../board/iso';
-import { canHack, energyFromDie, fieldType, MODULES, RULES, stepsFor } from '../engine/engine';
+import { canHack, energyFromDie, fieldType, hackCost, haulValue, load, moduleCost, MODULES, RULES, stepsFor } from '../engine/engine';
 import { NODES, SHAFTS } from '../engine/map';
 import type { GameState, ModuleId } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { branchChoices, choose } from './App';
 import { Icon } from './Icon';
+import { Hand, pts } from './Score';
 import { fieldAt, fields, plural, reach, ROUTE } from './text';
 
 /** Ovládací pult hráče na tahu. */
@@ -27,6 +28,7 @@ export function Console({ board, onHeight }: { board: Board | null; onHeight: (h
       <h2 className="who"><i className="pip" />{p.name}{p.control !== 'human' && <small>bot</small>}</h2>
       {dice && (phase === 'busy' || phase === 'assign') && <DiceRow s={s} dice={dice} live={g.canAct && s.phase === 'assign'} board={board} />}
       {g.canAct ? <Actions s={s} /> : <p className="hint">{p.control !== 'human' ? 'Bot rozhoduje.' : g.rolling && s.phase === 'roll' ? 'Kostky hledají signál.' : 'Probíhá tah.'}</p>}
+      {!g.busy && s.phase !== 'terminal' && <Hand s={s} />}
     </section>
   );
 }
@@ -37,6 +39,7 @@ function Actions({ s }: { s: GameState }) {
     case 'roll': return (
       <>
         <p className="hint">{p.stalled ? 'Rušení tě drží na místě. Tenhle tah jen nabíjíš.' : p.boost ? `Dveře jsou otevřené: pohyb +${p.boost}.` : 'Jedna kostka tě posune, druhá nabije.'}</p>
+        {load(p) > 0 && <p className="haul">Náklad má v Jádru cenu <b>{pts(haulValue(s, p.cargo))}</b></p>}
         <button className="btn primary" data-primary data-testid="roll" onClick={() => game.act({ t: 'rollDice' })}>Hodit kostkami</button>
       </>
     );
@@ -59,22 +62,32 @@ function Actions({ s }: { s: GameState }) {
       <>
         <p className="hint bad">Rušení. Obraz se rozpadá.</p>
         <div className="stack">
-          <button className="btn choice" data-key="1" data-testid="pay" onClick={() => game.act({ t: 'resolveInterference', pay: true })}><b>Zaplatit 1 energii</b><span>Projdeš bez následků</span></button>
+          <button className="btn choice" data-key="1" data-testid="pay" onClick={() => game.act({ t: 'resolveInterference', pay: true })}><b>Zaplatit {RULES.noise} energie</b><span>Projdeš bez následků</span></button>
           <button className="btn choice" data-key="2" data-testid="stay" onClick={() => game.act({ t: 'resolveInterference', pay: false })}><b>Počkat</b><span>Příští tah bez pohybu</span></button>
         </div>
       </>
     );
+    case 'duel': { const q = s.players[s.duel!]; return (
+      <>
+        <p className="hint">Potkáváš: {q.name}. Vyzveš ho na duel kostek? Remíza je {q.modules.includes('shield') && !p.modules.includes('shield') ? 'jeho' : 'tvoje'}.</p>
+        <div className="stack">
+          <button className="btn choice" data-key="1" data-testid="duel-go" onClick={() => game.act({ t: 'duel', go: true })}><b>Vyzvat na duel</b><span>Výhra: {load(q) ? 'sebereš mu data' : 'až 2 energie'} a 50 bodů. Prohra stojí až 2 energie.</span></button>
+          <button className="btn choice" data-key="2" data-testid="duel-no" onClick={() => game.act({ t: 'duel', go: false })}><b>Projít tiše</b><span>Nic se nestane</span></button>
+        </div>
+      </>
+    ); }
     case 'terminal': return <p className="hint">Terminál čeká na odpověď.</p>;
     case 'action': {
       const dock = fieldType(s, p.node) === 'dock', hack = canHack(s);
       return (
         <>
-          <p className="hint">{dock ? (p.energy < RULES.dockCost ? `Servisní dok. Na modul chybí ${RULES.dockCost - p.energy} energie.` : `Servisní dok. Modul stojí ${RULES.dockCost} energie${p.module ? ' a nahradí ten současný' : ''}.`) : fieldAt(s, p.node).name}</p>
+          <p className="hint">{dock ? (p.energy < moduleCost(s) ? `Servisní dok. Na modul chybí ${moduleCost(s) - p.energy} energie.` : `Servisní dok. Modul stojí ${moduleCost(s)} energie.`) : fieldAt(s, p.node).name}</p>
           <div className="stack">
-            {dock && p.energy >= RULES.dockCost && (Object.keys(MODULES) as ModuleId[]).filter(m => m !== p.module).map((m, i) => (
+            {dock && p.energy >= moduleCost(s) && (Object.keys(MODULES) as ModuleId[]).filter(m => !p.modules.includes(m)).map((m, i) => (
               <button key={m} className="btn choice" data-key={i + 1} data-testid={`module-${m}`} onClick={() => game.act({ t: 'buyModule', module: m })}><b>{MODULES[m].name}</b><span>{MODULES[m].desc}</span></button>
             ))}
-            {hack && <button className="btn choice" data-key="1" data-testid="hack" onClick={() => void game.hackAndEnter(hack)}><b>Hacknout: {SHAFTS[hack].name}</b><span>Stojí {SHAFTS[hack].cost} energie, pak vybíráš mýtné</span></button>}
+            {dock && p.energy >= RULES.cardCost && p.cards.length < RULES.hand && <button className="btn choice" data-testid="buy-card" onClick={() => game.act({ t: 'buyCard' })}><b>Koupit kartu</b><span>Náhodná karta za {RULES.cardCost} energie</span></button>}
+            {hack && <button className="btn choice" data-key="1" data-testid="hack" onClick={() => void game.hackAndEnter(hack)}><b>Hacknout: {SHAFTS[hack].name}</b><span>Stojí {hackCost(s, hack)} energie, pak vybíráš mýtné</span></button>}
           </div>
           <button className="btn primary" data-primary data-testid="end-turn" onClick={() => game.act({ t: 'endTurn' })}>Ukončit tah</button>
         </>
@@ -98,7 +111,7 @@ export function Cube({ value }: { value: number }) {
 function DiceRow({ s, dice, live, board }: { s: GameState; dice: readonly [number, number]; live: boolean; board: Board | null }) {
   const p = s.players[s.current];
   const [drag, setDrag] = useState<{ die: 0 | 1; x: number; y: number; x0: number; y0: number; over: string | null } | null>(null);
-  const opt = (m: 0 | 1) => ({ steps: stepsFor(p, dice[m]), energy: energyFromDie(dice[1 - m]) });
+  const opt = (m: 0 | 1) => ({ steps: stepsFor(p, dice[m], s), energy: energyFromDie(dice[1 - m]) });
   const show = (m: 0 | 1 | null) => {
     if (!board) return;
     board.preview = m === null || !live ? null : { ...reach(s, dice[m], opt(m).energy), color: PLAYER_COLORS[s.current] };
@@ -137,6 +150,7 @@ function DiceRow({ s, dice, live, board }: { s: GameState; dice: readonly [numbe
       {live && (
         <>
           <p className="hint">Přetáhni kostku, nebo vyber rozdělení.</p>
+          {!p.stalled && s.clocked < RULES.clockMax && <button className="btn slim" data-testid="overclock" disabled={p.energy < RULES.clock} onClick={() => game.act({ t: 'overclock' })}>Přetaktovat: +1 pole za {RULES.clock} energie</button>}
           <div className="pair">
             {(dice[0] === dice[1] ? [0] as const : [0, 1] as const).map(m => {
               const o = opt(m);

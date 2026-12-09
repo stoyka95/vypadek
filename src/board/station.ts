@@ -1,4 +1,5 @@
 import { MAP, NODES } from '../engine/map';
+import { KINDS } from '../engine/content';
 import type { MapNode } from '../engine/types';
 import { box, C, cbox, Ctx, cylinder, ellipse, iso, onFloor, onWall, poly, Pt, rgba, seeded, U, WORLD } from './iso';
 
@@ -37,6 +38,8 @@ export function renderStation(scale: number): HTMLCanvasElement {
   SLABS.forEach(s => slabSides(c, s.r));
   corePlatform(c);
   SLABS.forEach(s => slabTop(c, s.r, s.kind, rnd));
+  // Každý sektor má vlastní barvu podle dat, která v něm leží.
+  SLABS.filter(s => s.kind === 'room').forEach(({ r: [x0, y0, x1, y1] }, i) => poly(c, [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)], rgba(KINDS[i].color, 0.13), rgba(KINDS[i].color, 0.75), 2.5));
   floorLettering(c);
   corridors(c);
 
