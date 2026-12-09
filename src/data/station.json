@@ -1,0 +1,738 @@
+{
+ "name": "Stanice Hlubina",
+ "start": "START",
+ "core": "CORE",
+ "nodes": [
+  {
+   "id": "START",
+   "type": "start",
+   "x": 2.5,
+   "y": 16.2,
+   "zone": 0,
+   "next": [
+    "J1"
+   ]
+  },
+  {
+   "id": "J1",
+   "type": "junction",
+   "x": 2.5,
+   "y": 12.8,
+   "zone": 1,
+   "next": [
+    "H1-1",
+    "A1-1",
+    "S1-1"
+   ]
+  },
+  {
+   "id": "H1-1",
+   "type": "power",
+   "x": 0.2,
+   "y": 12.8,
+   "zone": 1,
+   "next": [
+    "H1-2"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H1-2",
+   "type": "corridor",
+   "x": 0.2,
+   "y": 11.4,
+   "zone": 1,
+   "next": [
+    "H1-3"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H1-3",
+   "type": "terminal",
+   "x": 0.2,
+   "y": 10,
+   "zone": 1,
+   "next": [
+    "H1-4"
+   ],
+   "route": "main",
+   "terminal": "t1"
+  },
+  {
+   "id": "H1-4",
+   "type": "power",
+   "x": 0.2,
+   "y": 8.6,
+   "zone": 1,
+   "next": [
+    "H1-5"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H1-5",
+   "type": "dock",
+   "x": 0.2,
+   "y": 7.2,
+   "zone": 1,
+   "next": [
+    "H1-6"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H1-6",
+   "type": "power",
+   "x": 0.2,
+   "y": 5.8,
+   "zone": 1,
+   "next": [
+    "H1-7"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H1-7",
+   "type": "power",
+   "x": 0.2,
+   "y": 4.4,
+   "zone": 1,
+   "next": [
+    "M1"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "A1-1",
+   "type": "interference",
+   "x": 4.8,
+   "y": 12.8,
+   "zone": 1,
+   "next": [
+    "A1-2"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A1-2",
+   "type": "fragment",
+   "x": 4.8,
+   "y": 11.4,
+   "zone": 1,
+   "next": [
+    "A1-3"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A1-3",
+   "type": "corridor",
+   "x": 4.8,
+   "y": 10,
+   "zone": 1,
+   "next": [
+    "A1-4"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A1-4",
+   "type": "terminal",
+   "x": 4.8,
+   "y": 8.6,
+   "zone": 1,
+   "next": [
+    "A1-5"
+   ],
+   "route": "archive",
+   "terminal": "t2"
+  },
+  {
+   "id": "A1-5",
+   "type": "fragment",
+   "x": 4.8,
+   "y": 7.2,
+   "zone": 1,
+   "next": [
+    "A1-6"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A1-6",
+   "type": "interference",
+   "x": 4.8,
+   "y": 5.8,
+   "zone": 1,
+   "next": [
+    "A1-7"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A1-7",
+   "type": "fragment",
+   "x": 4.8,
+   "y": 4.4,
+   "zone": 1,
+   "next": [
+    "M1"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "S1-1",
+   "type": "interference",
+   "x": 2.5,
+   "y": 8.6,
+   "zone": 1,
+   "next": [
+    "M1"
+   ],
+   "route": "shaft",
+   "shaft": "X1"
+  },
+  {
+   "id": "M1",
+   "type": "corridor",
+   "x": 2.5,
+   "y": 4.4,
+   "zone": 1,
+   "next": [
+    "L1-1"
+   ]
+  },
+  {
+   "id": "L1-1",
+   "type": "power",
+   "x": 2.5,
+   "y": 2.6,
+   "zone": 1,
+   "next": [
+    "L1-2"
+   ]
+  },
+  {
+   "id": "L1-2",
+   "type": "corridor",
+   "x": 4.6,
+   "y": 2.6,
+   "zone": 1,
+   "next": [
+    "J2"
+   ]
+  },
+  {
+   "id": "J2",
+   "type": "junction",
+   "x": 6.9,
+   "y": 2.6,
+   "zone": 2,
+   "next": [
+    "H2-1",
+    "A2-1",
+    "S2-1"
+   ]
+  },
+  {
+   "id": "H2-1",
+   "type": "power",
+   "x": 6.9,
+   "y": 0.3,
+   "zone": 2,
+   "next": [
+    "H2-2"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H2-2",
+   "type": "power",
+   "x": 8.3,
+   "y": 0.3,
+   "zone": 2,
+   "next": [
+    "H2-3"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H2-3",
+   "type": "terminal",
+   "x": 9.7,
+   "y": 0.3,
+   "zone": 2,
+   "next": [
+    "H2-4"
+   ],
+   "route": "main",
+   "terminal": "t3"
+  },
+  {
+   "id": "H2-4",
+   "type": "dock",
+   "x": 11.1,
+   "y": 0.3,
+   "zone": 2,
+   "next": [
+    "H2-5"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H2-5",
+   "type": "power",
+   "x": 12.5,
+   "y": 0.3,
+   "zone": 2,
+   "next": [
+    "H2-6"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H2-6",
+   "type": "corridor",
+   "x": 13.9,
+   "y": 0.3,
+   "zone": 2,
+   "next": [
+    "H2-7"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H2-7",
+   "type": "power",
+   "x": 15.3,
+   "y": 0.3,
+   "zone": 2,
+   "next": [
+    "M2"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "A2-1",
+   "type": "fragment",
+   "x": 6.9,
+   "y": 4.9,
+   "zone": 2,
+   "next": [
+    "A2-2"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A2-2",
+   "type": "interference",
+   "x": 8.3,
+   "y": 4.9,
+   "zone": 2,
+   "next": [
+    "A2-3"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A2-3",
+   "type": "interference",
+   "x": 9.7,
+   "y": 4.9,
+   "zone": 2,
+   "next": [
+    "A2-4"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A2-4",
+   "type": "terminal",
+   "x": 11.1,
+   "y": 4.9,
+   "zone": 2,
+   "next": [
+    "A2-5"
+   ],
+   "route": "archive",
+   "terminal": "t4"
+  },
+  {
+   "id": "A2-5",
+   "type": "fragment",
+   "x": 12.5,
+   "y": 4.9,
+   "zone": 2,
+   "next": [
+    "A2-6"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A2-6",
+   "type": "interference",
+   "x": 13.9,
+   "y": 4.9,
+   "zone": 2,
+   "next": [
+    "A2-7"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A2-7",
+   "type": "fragment",
+   "x": 15.3,
+   "y": 4.9,
+   "zone": 2,
+   "next": [
+    "M2"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "S2-1",
+   "type": "interference",
+   "x": 11.1,
+   "y": 2.6,
+   "zone": 2,
+   "next": [
+    "M2"
+   ],
+   "route": "shaft",
+   "shaft": "X2"
+  },
+  {
+   "id": "M2",
+   "type": "corridor",
+   "x": 15.3,
+   "y": 2.6,
+   "zone": 2,
+   "next": [
+    "L2-1"
+   ]
+  },
+  {
+   "id": "L2-1",
+   "type": "corridor",
+   "x": 17.4,
+   "y": 2.6,
+   "zone": 2,
+   "next": [
+    "L2-2"
+   ]
+  },
+  {
+   "id": "L2-2",
+   "type": "dock",
+   "x": 19.5,
+   "y": 2.6,
+   "zone": 2,
+   "next": [
+    "J3"
+   ]
+  },
+  {
+   "id": "J3",
+   "type": "junction",
+   "x": 19.5,
+   "y": 4.8,
+   "zone": 3,
+   "next": [
+    "H3-1",
+    "A3-1",
+    "S3-1"
+   ]
+  },
+  {
+   "id": "H3-1",
+   "type": "power",
+   "x": 21.8,
+   "y": 4.8,
+   "zone": 3,
+   "next": [
+    "H3-2"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H3-2",
+   "type": "terminal",
+   "x": 21.8,
+   "y": 6.2,
+   "zone": 3,
+   "next": [
+    "H3-3"
+   ],
+   "route": "main",
+   "terminal": "t5"
+  },
+  {
+   "id": "H3-3",
+   "type": "power",
+   "x": 21.8,
+   "y": 7.6,
+   "zone": 3,
+   "next": [
+    "H3-4"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H3-4",
+   "type": "power",
+   "x": 21.8,
+   "y": 9,
+   "zone": 3,
+   "next": [
+    "H3-5"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H3-5",
+   "type": "dock",
+   "x": 21.8,
+   "y": 10.4,
+   "zone": 3,
+   "next": [
+    "H3-6"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H3-6",
+   "type": "power",
+   "x": 21.8,
+   "y": 11.8,
+   "zone": 3,
+   "next": [
+    "H3-7"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "H3-7",
+   "type": "terminal",
+   "x": 21.8,
+   "y": 13.2,
+   "zone": 3,
+   "next": [
+    "H3-8"
+   ],
+   "route": "main",
+   "terminal": "t6"
+  },
+  {
+   "id": "H3-8",
+   "type": "power",
+   "x": 21.8,
+   "y": 14.6,
+   "zone": 3,
+   "next": [
+    "M3"
+   ],
+   "route": "main"
+  },
+  {
+   "id": "A3-1",
+   "type": "interference",
+   "x": 17.2,
+   "y": 4.8,
+   "zone": 3,
+   "next": [
+    "A3-2"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A3-2",
+   "type": "fragment",
+   "x": 17.2,
+   "y": 6.2,
+   "zone": 3,
+   "next": [
+    "A3-3"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A3-3",
+   "type": "interference",
+   "x": 17.2,
+   "y": 7.6,
+   "zone": 3,
+   "next": [
+    "A3-4"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A3-4",
+   "type": "terminal",
+   "x": 17.2,
+   "y": 9,
+   "zone": 3,
+   "next": [
+    "A3-5"
+   ],
+   "route": "archive",
+   "terminal": "t7"
+  },
+  {
+   "id": "A3-5",
+   "type": "interference",
+   "x": 17.2,
+   "y": 10.4,
+   "zone": 3,
+   "next": [
+    "A3-6"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A3-6",
+   "type": "fragment",
+   "x": 17.2,
+   "y": 11.8,
+   "zone": 3,
+   "next": [
+    "A3-7"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A3-7",
+   "type": "interference",
+   "x": 17.2,
+   "y": 13.2,
+   "zone": 3,
+   "next": [
+    "A3-8"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "A3-8",
+   "type": "fragment",
+   "x": 17.2,
+   "y": 14.6,
+   "zone": 3,
+   "next": [
+    "M3"
+   ],
+   "route": "archive"
+  },
+  {
+   "id": "S3-1",
+   "type": "corridor",
+   "x": 19.5,
+   "y": 8.07,
+   "zone": 3,
+   "next": [
+    "S3-2"
+   ],
+   "route": "shaft",
+   "shaft": "X3"
+  },
+  {
+   "id": "S3-2",
+   "type": "interference",
+   "x": 19.5,
+   "y": 11.33,
+   "zone": 3,
+   "next": [
+    "M3"
+   ],
+   "route": "shaft",
+   "shaft": "X3"
+  },
+  {
+   "id": "M3",
+   "type": "corridor",
+   "x": 19.5,
+   "y": 14.6,
+   "zone": 3,
+   "next": [
+    "L3-1"
+   ]
+  },
+  {
+   "id": "L3-1",
+   "type": "power",
+   "x": 19.5,
+   "y": 16.6,
+   "zone": 3,
+   "next": [
+    "L3-2"
+   ]
+  },
+  {
+   "id": "L3-2",
+   "type": "corridor",
+   "x": 17,
+   "y": 16.6,
+   "zone": 3,
+   "next": [
+    "L4-1"
+   ]
+  },
+  {
+   "id": "L4-1",
+   "type": "terminal",
+   "x": 14.5,
+   "y": 16.6,
+   "zone": 4,
+   "next": [
+    "L4-2"
+   ],
+   "terminal": "t8"
+  },
+  {
+   "id": "L4-2",
+   "type": "corridor",
+   "x": 11,
+   "y": 16.6,
+   "zone": 4,
+   "next": [
+    "CORE"
+   ]
+  },
+  {
+   "id": "CORE",
+   "type": "core",
+   "x": 11,
+   "y": 12.7,
+   "zone": 4,
+   "next": []
+  }
+ ],
+ "shafts": [
+  {
+   "id": "X1",
+   "junction": "J1",
+   "entry": "S1-1",
+   "exit": "M1",
+   "cost": 4,
+   "name": "Šachta A"
+  },
+  {
+   "id": "X2",
+   "junction": "J2",
+   "entry": "S2-1",
+   "exit": "M2",
+   "cost": 5,
+   "name": "Šachta B"
+  },
+  {
+   "id": "X3",
+   "junction": "J3",
+   "entry": "S3-1",
+   "exit": "M3",
+   "cost": 6,
+   "name": "Šachta C"
+  }
+ ],
+ "bends": {}
+}

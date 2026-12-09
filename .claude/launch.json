@@ -1,0 +1,1 @@
+{"version":"0.0.1","configurations":[{"name":"vypadek","runtimeExecutable":"npm","runtimeArgs":["run","dev","--","--port","5317","--strictPort"],"port":5317}]}
