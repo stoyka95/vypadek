@@ -8,7 +8,7 @@ export const SHIFTS = 3;
 export const RULES = {
   startEnergy: [0, 3, 8, 12], power: 3, toll: 1, dockCost: 3, hand: 3, maxCrates: 3,
   data: 100, set: 200, descent: 150, first: 100, lastShift: 1.5,
-  comboStep: 10, comboMax: 5, award: 200, duel: 50, crate: 20, leftData: 50, leftEnergy: 5, noise: 2, clock: 3, clockMax: 1, cardCost: 4,
+  comboStep: 10, comboMax: 5, award: 200, duel: 50, crate: 20, explore: 20, repair: 40, leftData: 50, leftEnergy: 5, noise: 2, clock: 3, clockMax: 1, cardCost: 4,
 };
 export const MODULES: Record<ModuleId, { name: string; desc: string }> = {
   servo: { name: 'Servopohon', desc: '+1 k pohybu' },
@@ -27,7 +27,7 @@ export function createGame(o: GameOptions): GameState {
     shift: 1, shiftLen: o.shiftLen ?? 14, firstUpload: null, crates: [], cardUsed: false, grabbed: false, clocked: 0, duel: null, event: null, forecast: null, awards: [], history: [],
     players: o.players.map((p, id) => ({
       id, name: p.name, control: p.control, node: MAP.start, energy: RULES.startEnergy[id], cargo: [0, 0, 0], score: 0,
-      tally: { data: 0, descents: 0, contracts: 0, combo: 0, awards: 0, duels: 0, finish: 0 },
+      tally: { data: 0, descents: 0, contracts: 0, combo: 0, awards: 0, duels: 0, explore: 0, finish: 0 },
       modules: [], cards: [], stalled: false, boost: 0, combo: 0, lastField: 'start', descents: 0, tolls: 0, contracts: [], deck: [], deckAt: 0, done: 0, stats: {},
     })),
   };
@@ -198,7 +198,7 @@ export function apply(state: GameState, c: Command): Result {
       break;
     }
     case 'resolveInterference':
-      if (c.pay) gain(p, -RULES.noise, 'interference', ev); else { p.stalled = true; ev.push({ e: 'stall', player: p.id }); }
+      if (c.pay) { gain(p, -RULES.noise, 'interference', ev); award(p, RULES.repair, 'explore', 'oprava', ev); } else { p.stalled = true; ev.push({ e: 'stall', player: p.id }); }
       ev.push({ e: 'interference', player: p.id, node: p.node, result: c.pay ? 'paid' : 'stalled' });
       s.phase = 'action';
       break;
@@ -427,6 +427,8 @@ function land(s: Draft, p: Player, ev: GameEvent[]) {
     if (p.combo === 4) bump(s, p, 'streak', 1, ev);
   }
   switch (type) {
+    // Žádné zastavení není naprázdno: i chodba dá pár bodů za průzkum.
+    case 'corridor': case 'junction': award(p, RULES.explore, 'explore', 'průzkum', ev); break;
     case 'power':
       gain(p, (RULES.power + (p.modules.includes('converter') ? 2 : 0)) * (s.event?.id === 'surge' ? 2 : 1), 'power', ev);
       bump(s, p, 'power', 1, ev);

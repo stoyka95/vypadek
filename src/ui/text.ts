@@ -4,12 +4,12 @@ import type { Control, FieldType, GameState } from '../engine/types';
 
 export const FIELD: Record<FieldType, { name: string; desc: string }> = {
   start: { name: 'Nouzová kabina', desc: 'Odtud všichni vyrážejí.' },
-  corridor: { name: 'Chodba', desc: 'Nic se neděje. Zatím.' },
+  corridor: { name: 'Chodba', desc: `${RULES.explore} bodů za průzkum. Přeruší sérii.` },
   junction: { name: 'Rozcestí', desc: 'Vybíráš větev: chodba, archiv, nebo šachta.' },
   power: { name: 'Napájecí uzel', desc: `+${RULES.power} energie.` },
   terminal: { name: 'Terminál', desc: 'Záznam s volbou A nebo B.' },
   fragment: { name: 'Datové pole', desc: 'Vezmeš data. V Jádru za ně je 100 bodů, za tři různá +200.' },
-  interference: { name: 'Rušení', desc: `Zaplatíš ${RULES.noise} energie, nebo příští tah stojíš.` },
+  interference: { name: 'Rušení', desc: `Oprava za ${RULES.noise} energie dá ${RULES.repair} bodů, jinak příští tah stojíš.` },
   dock: { name: 'Servisní dok', desc: 'Moduly a karty za energii.' },
   core: { name: 'Jádro', desc: `Nahraješ data, dostaneš ${RULES.descent} bodů a vrátíš se na start.` },
 };

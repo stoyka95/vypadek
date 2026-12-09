@@ -18,9 +18,14 @@ npm run dev
 | `npm test` | testy pravidel (Vitest) |
 | `npm run e2e` | hraní v prohlížeči (Playwright); poprvé `npx playwright install chromium` |
 | `npm run sim -- 1000` | simulace her bot proti botům |
+| `npm run log` | rozbor poslední partie: chyby, prázdné tahy, tempo, body (`-- tahy` tah po tahu, `-- vse` všechny, `-- boti 200` bez prohlížeče) |
 | `npm run map` | vygeneruje `src/data/station.json` ze `scripts/gen-map.mjs` |
 
 Adresa `/?seed=123` spustí hru s daným seedem, takže padnou stejné kostky. `&kol=4` nastaví počet kol ve směně (používají testy).
+
+## Záznam partie
+
+Hra zapisuje každý příkaz, jeho následky, čas a chyby. Při `npm run dev` se záznam ukládá do složky `logs` (není v gitu), jinak zůstává v prohlížeči a jde stáhnout v Nastavení nebo po konci hry. Nikam se neposílá. Z počátečního stavu a příkazů jde partii přesně přehrát, rozbor tak pozná i chybu v pravidlech.
 
 ## Ovládání
 

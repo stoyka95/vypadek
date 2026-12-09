@@ -8,6 +8,7 @@ import { canUndoRound, newSession, redo, run, Session, undo, undoRound } from '.
 import { TERMINALS } from '../engine/terminals';
 import type { BotLevel, Command, GameEvent, GameOptions, GameState } from '../engine/types';
 import type { Board } from '../board/board';
+import { recorder } from './recorder';
 import { setSound, sfx, startAudio } from './audio';
 
 export interface LogLine { id: number; player: number | null; text: string; tone?: 'good' | 'bad' | 'ai' }
@@ -21,11 +22,11 @@ const store = {
 };
 /** Kde v záznamu začal který krok a které kolo, aby Zpět smazalo i řádky vrácených tahů. */
 interface Marks { steps: number[]; rounds: number[]; undone: LogLine[][] }
-interface Save { session: Session; log: LogLine[]; marks?: Marks }
+interface Save { session: Session; log: LogLine[]; marks?: Marks; logId?: string }
 function readSave(): Save | null {
   const s = store.get<Save>(SAVE);
   // Uložená hra z jiné verze mapy by odkazovala na neexistující pole.
-  return s?.session?.state?.players?.every(p => NODES[p.node]) ? s : null;
+  return s?.session?.state?.players?.every(p => NODES[p.node] && 'explore' in p.tally) ? s : null;
 }
 
 const prefersReduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -52,6 +53,22 @@ class Game {
   private subs = new Set<() => void>();
   private run = 0;
   private lid = 0;
+  /** Pro záznam: kdy skončila poslední animace, jak trvala, a kdy se naposledy něco stalo. */
+  private idleFrom = 0;
+  private lastAnim = 0;
+  private lastCmd = '';
+  private alive = Date.now();
+  private stuck = false;
+
+  constructor() { if (typeof window !== 'undefined') setInterval(() => this.watch(), 5000); }
+  /** Hlídač: když má hra sama pokračovat a nic se neděje, zapíše to do záznamu. */
+  private watch() {
+    const s = this.session?.state;
+    const waits = !s || s.phase === 'over' || this.paused || this.ceremony || document.hidden || (!this.busy && s.players[s.current].control === 'human');
+    if (waits) { this.alive = Date.now(); this.stuck = false; return; }
+    const seconds = Math.round((Date.now() - this.alive) / 1000);
+    if (seconds > 25 && !this.stuck) { this.stuck = true; recorder.add({ k: 'stuck', t: recorder.now(), phase: s.phase, last: this.lastCmd, seconds }); recorder.keep(); }
+  }
 
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   private emit() { this.version++; this.subs.forEach(f => f()); }
@@ -92,9 +109,11 @@ class Game {
     if (!s) return;
     const marks = s.marks ?? { steps: [], rounds: [], undone: [] };
     this.lid = Math.max(0, ...s.log.map(l => l.id), ...marks.steps, ...marks.rounds);
-    this.load(s.session, s.log, marks);
+    this.load(s.session, s.log, marks, s.logId);
   }
-  private load(session: Session, log: LogLine[], marks: Marks) {
+  private load(session: Session, log: LogLine[], marks: Marks, logId?: string) {
+    recorder.begin(session.state, logId);
+    this.idleFrom = this.alive = Date.now(); this.lastAnim = 0;
     startAudio();
     setSound(this.settings.sound);
     this.run++;
@@ -106,6 +125,8 @@ class Game {
     void this.botTurn();
   }
   quit() {
+    recorder.add({ k: 'note', t: recorder.now(), what: 'odchod do menu' });
+    recorder.keep();
     this.run++;
     Object.assign(this, { session: null, view: null, busy: false, rolling: null, paused: false, banner: null, skipping: false, ceremony: null, ceremonyDone: null, toast: null });
     if (this.board) { this.board.paused = false; this.board.sync(null); this.board.resetView(); }
@@ -114,7 +135,7 @@ class Game {
   private save() {
     if (!this.session) return;
     if (this.session.state.phase === 'over') store.del(SAVE);
-    else store.set(SAVE, { session: this.session, log: this.log, marks: this.marks });
+    else store.set(SAVE, { session: this.session, log: this.log, marks: this.marks, logId: recorder.id });
   }
   private showBanner(player: number) {
     const id = ++this.lid;
@@ -140,6 +161,10 @@ class Game {
     if (!this.session || this.busy) return;
     const token = this.run;
     const { session, events } = run(this.session, c);
+    const was = this.session.state, began = Date.now();
+    recorder.add({ k: 'cmd', t: recorder.now(), wait: began - this.idleFrom, anim: this.lastAnim, player: was.current, phase: was.phase, c, ev: events });
+    if (c.t === 'endTurn') recorder.keep();
+    this.lastCmd = c.t; this.alive = began;
     const before = this.lid, newRound = session.rounds !== this.session.rounds;
     this.session = session;
     this.busy = true;
@@ -155,16 +180,19 @@ class Game {
       if (e.e === 'diceRolled') { this.rolling = e.dice; this.emit(); }
       if (e.e === 'turnStarted') { this.rolling = null; this.view = session.state; this.showBanner(e.player); this.emit(); }
       this.cheer(e, session.state);
-      await this.board?.play(e);
+      // Chyba v animaci nesmí zastavit partii: zapíše se a hraje se dál.
+      try { await this.board?.play(e); } catch (x) { recorder.add({ k: 'error', t: recorder.now(), what: `animace ${e.e}: ${x}`, stack: (x as Error)?.stack }); }
+      this.alive = Date.now();
       if (token !== this.run) return;
       if (e.e === 'shiftEnded' && !e.last) await this.hold(e);
       if (token !== this.run) return;
     }
     this.view = session.state;
     this.busy = false;
+    this.idleFrom = this.alive = Date.now(); this.lastAnim = this.idleFrom - began;
     if (session.state.phase === 'assign') this.rolling = session.state.dice; else this.rolling = null;
     this.board?.sync(session.state);
-    if (session.state.phase === 'over') { sfx.win(); this.endSkip(); finishGame(session.state).forEach(b => this.badge(b)); }
+    if (session.state.phase === 'over') { recorder.add({ k: 'note', t: recorder.now(), what: 'konec hry' }); recorder.keep(); sfx.win(); this.endSkip(); finishGame(session.state).forEach(b => this.badge(b)); }
     this.emit();
     await this.botTurn();
   }
@@ -218,14 +246,14 @@ class Game {
     if (!this.canUndo) return;
     const { steps, rounds, undone } = this.marks;
     this.marks = { steps: steps.slice(0, -1), rounds, undone: [this.cutLog(steps.at(-1)), ...undone] };
-    this.jump(undo(this.session!));
+    this.jump(undo(this.session!), 'undo');
   }
   redo() {
     if (!this.canRedo) return;
     const { steps, rounds, undone: [lines = [], ...undone] } = this.marks;
     this.marks = { steps: [...steps, this.lid], rounds, undone };
     this.log = [...this.log, ...lines.map(l => ({ ...l, id: ++this.lid }))].slice(-60);
-    this.jump(redo(this.session!));
+    this.jump(redo(this.session!), 'redo');
   }
   /** Odřízne řádky záznamu novější než značka a vrátí je. */
   private cutLog(mark: number | undefined): LogLine[] {
@@ -239,8 +267,10 @@ class Game {
     const rounds = this.marks.rounds.slice(0, -1);
     this.cutLog(rounds.at(-1));
     this.marks = { steps: [], rounds, undone: [] };
-    this.jump(undoRound(this.session!)); this.say(null, 'Kolo vráceno. Náhoda si pamatuje, kostky padnou stejně.', 'ai'); this.emit(); void this.botTurn(); } }
-  private jump(x: Session) {
+    this.jump(undoRound(this.session!), 'undoRound'); this.say(null, 'Kolo vráceno. Náhoda si pamatuje, kostky padnou stejně.', 'ai'); this.emit(); void this.botTurn(); } }
+  private jump(x: Session, what: 'undo' | 'redo' | 'undoRound') {
+    recorder.add({ k: 'jump', t: recorder.now(), what, state: x.state });
+    this.idleFrom = this.alive = Date.now(); this.lastAnim = 0;
     sfx.relay();
     this.session = x;
     this.view = x.state;
@@ -252,6 +282,7 @@ class Game {
   togglePause() {
     if (!this.view || this.view.phase === 'over') return;
     this.paused = !this.paused;
+    recorder.add({ k: 'note', t: recorder.now(), what: this.paused ? 'pauza' : 'konec pauzy' });
     if (this.board) this.board.paused = this.paused;
     sfx.relay();
     this.emit();
@@ -260,6 +291,7 @@ class Game {
   skip() {
     if (!this.board || this.paused || (!this.busy && this.human)) return;
     this.skipping = true;
+    recorder.add({ k: 'note', t: recorder.now(), what: 'přeskočení' });
     this.board.skip();
     this.emit();
   }

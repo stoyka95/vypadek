@@ -62,7 +62,7 @@ function Actions({ s }: { s: GameState }) {
       <>
         <p className="hint bad">Rušení. Obraz se rozpadá.</p>
         <div className="stack">
-          <button className="btn choice" data-key="1" data-testid="pay" onClick={() => game.act({ t: 'resolveInterference', pay: true })}><b>Zaplatit {RULES.noise} energie</b><span>Projdeš bez následků</span></button>
+          <button className="btn choice" data-key="1" data-testid="pay" onClick={() => game.act({ t: 'resolveInterference', pay: true })}><b>Zaplatit {RULES.noise} energie</b><span>Opravíš ho: +{RULES.repair} bodů</span></button>
           <button className="btn choice" data-key="2" data-testid="stay" onClick={() => game.act({ t: 'resolveInterference', pay: false })}><b>Počkat</b><span>Příští tah bez pohybu</span></button>
         </div>
       </>

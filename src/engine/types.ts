@@ -21,7 +21,7 @@ export interface Player {
   /** Počitadla za tuto směnu (vyznamenání). */
   stats: Readonly<Partial<Record<Metric, number>>>;
 }
-export type Source = 'data' | 'descents' | 'contracts' | 'combo' | 'awards' | 'duels' | 'finish';
+export type Source = 'data' | 'descents' | 'contracts' | 'combo' | 'awards' | 'duels' | 'explore' | 'finish';
 export type Phase = 'roll' | 'assign' | 'branch' | 'terminal' | 'interference' | 'duel' | 'action' | 'over';
 
 export interface GameState {

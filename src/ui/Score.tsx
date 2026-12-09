@@ -4,6 +4,7 @@ import { cardCommands, ranking, SHIFTS } from '../engine/engine';
 import { distances } from '../engine/map';
 import type { GameState, Player, Source } from '../engine/types';
 import { game, useGame } from '../game/game';
+import { recorder } from '../game/recorder';
 import { BADGES, profile } from '../game/profile';
 import { Icon } from './Icon';
 import { CONTROL } from './text';
@@ -125,7 +126,7 @@ export function Ceremony() {
   );
 }
 
-const PARTS: [Source, string][] = [['data', 'Data'], ['descents', 'Sestupy'], ['contracts', 'Zakázky'], ['combo', 'Série'], ['duels', 'Duely'], ['awards', 'Vyznam.'], ['finish', 'Zbytek']];
+const PARTS: [Source, string][] = [['data', 'Data'], ['descents', 'Sestupy'], ['contracts', 'Zakázky'], ['combo', 'Série'], ['duels', 'Duely'], ['awards', 'Vyznam.'], ['explore', 'Průzkum'], ['finish', 'Zbytek']];
 function Chart({ s }: { s: GameState }) {
   const W = 560, H = 120, top = Math.max(1, ...s.history.flat()), n = Math.max(1, s.history.length - 1);
   return (
@@ -167,6 +168,7 @@ export function EndScreen({ s }: { s: GameState }) {
         <div className="pair">
           <button className="btn primary" data-primary data-testid="again" onClick={again}>Hrát znovu</button>
           <button className="btn" data-testid="menu" onClick={() => game.quit()}>Do menu</button>
+          <button className="btn" onClick={() => recorder.download()}>Stáhnout záznam</button>
         </div>
       </div>
     </div>

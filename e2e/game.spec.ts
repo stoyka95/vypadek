@@ -163,6 +163,23 @@ test('délka hry jde zvolit a směna je vidět', async ({ page }) => {
   expect(await page.locator('.shift-steps i').count()).toBeGreaterThan(18);
 });
 
+test('záznam hry jde stáhnout a obsahuje každý příkaz', async ({ page }) => {
+  await start(page, 3, { kol: 4 });
+  for (let i = 0; i < 4; i++) await decide(page, 'main');
+  await ready(page);
+  await page.keyboard.press('p');
+  const line = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('vypadek.log.')).length);
+  expect(line).toBe(1);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Nastavení' }).click();
+  const [file] = await Promise.all([page.waitForEvent('download'), id(page, 'download-log').click()]);
+  const text = await (await file.createReadStream()).toArray();
+  const rows = Buffer.concat(text).toString().trim().split(String.fromCharCode(10)).map(l => JSON.parse(l));
+  expect(rows[0].k).toBe('start');
+  expect(rows.filter(r => r.k === 'cmd').length).toBeGreaterThanOrEqual(4);
+  expect(rows.filter(r => r.k === 'error')).toEqual([]);
+});
+
 test('pravidla a nastavení jdou otevřít a zavřít', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Pravidla' }).click();

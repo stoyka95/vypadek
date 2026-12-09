@@ -1,3 +1,4 @@
+import { recorder } from '../game/recorder';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { MODULES, RULES } from '../engine/engine';
 import { game, useGame, type Settings } from '../game/game';
@@ -42,8 +43,9 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
         <dl>
           <dt className="power">Napájecí uzel</dt><dd>+{RULES.power} energie</dd>
           <dt className="terminal-f">Terminál</dt><dd>Záznam a volba A nebo B. Následky vidíš předem.</dd>
-          <dt className="interference">Rušení</dt><dd>Zaplať {RULES.noise} energie, nebo příští tah stojíš.</dd>
+          <dt className="interference">Rušení</dt><dd>Zaplať {RULES.noise} energie a získej {RULES.repair} bodů za opravu, nebo příští tah stojíš.</dd>
           <dt className="dock">Servisní dok</dt><dd>Moduly: {Object.values(MODULES).map(m => `${m.name.toLowerCase()} (${m.desc})`).join(', ')}. Každý další stojí o 1 energii víc.</dd>
+          <dt>Chodba a rozcestí</dt><dd>{RULES.explore} bodů za průzkum, ale přeruší sérii.</dd>
           <dt>Zásilka</dt><dd>Žlutá bedna s kartou. Stačí přes ni projít.</dd>
         </dl>
         <h3>Soupeři</h3>
@@ -69,6 +71,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <label><span>Rychlost</span>
           <select value={g.settings.speed} onChange={e => g.set({ speed: Number(e.target.value) as Settings['speed'] })}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select>
         </label>
+        {game.view && <button className="btn" data-testid="download-log" onClick={() => recorder.download()}>Stáhnout záznam hry</button>}
         {game.view && <button className="btn" onClick={() => { onClose(); game.quit(); }}>Odejít do menu</button>}
       </div>
     </Dialog>

@@ -23,4 +23,6 @@ Simulace `SMENA=14 npm run sim -- 800`, čtyři normální boti, 42 kol:
 - odkud jsou body: data 52 %, zakázky 20 %, série 12 %, sestupy 9 %, zbytek vyznamenání, duely a zůstatek
 - úrovně botů proti sobě (lehký / normální / chytrý): výhry 0 / 34 / 66 %
 
+Prázdné tahy (hráč nic nezískal ani neudělal) tvoří u botů 3,7 %, téměř vždy jde o stání po nezaplaceném rušení. Záznam partie, kde hráč volil bez rozmyslu, jich ukázal 58 %, proto chodba a rozcestí dávají 20 bodů za průzkum a opravené rušení 40.
+
 Délka hry v minutách je odhad: 35 s na tah člověka a 9 s na tah bota. Počet kol se podle něj nastaví při spuštění.

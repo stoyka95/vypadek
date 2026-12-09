@@ -136,6 +136,12 @@ describe('body a směny', () => {
     expect(run1(at('H1-2', [2, 1], { combo: 2, lastField: 'power' }), move()).players[0]).toMatchObject({ combo: 1, score: 0 });
     expect(run1(at('H1-1', [1, 1], { combo: 3 }), move()).players[0].combo).toBe(0);
   });
+  it('chodba dá body za průzkum a opravené rušení za opravu', () => {
+    const from = NODES[MAP.nodes.find(n => n.next.length === 1 && NODES[n.next[0]].type === 'corridor' && n.route === 'main')!.id].id;
+    expect(run1(at(from, [1, 1]), move()).players[0].tally.explore).toBe(RULES.explore);
+    const s = run1(run1(at('A1-5', [1, 3], { energy: 5 }), move()), { t: 'resolveInterference', pay: true });
+    expect(s.players[0].tally.explore).toBe(RULES.repair);
+  });
   it('splněná zakázka dá body a hned přijde jiná', () => {
     const s = run1(at('H1-2', [2, 1], { contracts: [{ id: 'power', have: 2 }, { id: 'duel', have: 0 }] }), move());
     expect(s.players[0].tally.contracts).toBe(CONTRACT.power.points);
