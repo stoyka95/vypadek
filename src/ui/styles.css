@@ -14,7 +14,7 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--azure); outline-offset: 2px; }
 
 .app { position: fixed; inset: 0; overflow: hidden; }
-.board { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.board { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; background: radial-gradient(ellipse 60% 75% at 50% 55%, #0f3447, #061722 55%, #010304); }
 .scan { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgb(0 0 0 / .16) 0 1px, transparent 1px 3px); }
 .icon { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; flex: none; }
 .icon-bolt, .icon-play { fill: currentColor; stroke: none; }
@@ -192,14 +192,14 @@ input[role=switch]:checked { border-color: var(--phosphor); } input[role=switch]
 .podium li { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; align-items: baseline; animation: rise .5s both; } .podium b { font: 800 1.7rem/1 var(--stencil); color: var(--pc); grid-row: 1; grid-column: 2; } .podium .bar { height: 7px; }
 @keyframes rise { from { opacity: 0; transform: translateX(-30px); } }
 .result { width: min(760px, 100%); } .chart { width: 100%; background: rgb(99 210 255 / .05); } .chart polyline { fill: none; stroke-width: 2.5; vector-effect: non-scaling-stroke; } .chart line { stroke: var(--line); stroke-dasharray: 3 4; } .scroll-x { overflow-x: auto; }
-.result tbody td, .result tbody th { padding: 7px 6px; font-size: .88rem; } .result .total { font-size: 1.6rem; }
+.result tbody td, .result tbody th { padding: 7px 6px; font-size: .88rem; } .result .total { font-size: 1.6rem; } .result tbody th { white-space: nowrap; }
 .fame { font-size: .88rem; } .fame h3 { font: 800 1.3rem/1 var(--stencil); margin: 0 0 6px; } .fame ol { margin: 0; padding: 0; list-style: none; max-width: 320px; } .fame li { display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid var(--line); } .fame li b { color: #ffd36a; font-variant-numeric: tabular-nums; } .fame li .icon { color: #ffd36a; margin-left: 6px; } .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px !important; font-size: .8rem !important; color: var(--dim); } .badges i { color: rgb(143 176 191 / .28); font-size: 1.15rem; line-height: 1; } .badges .on { color: #ffd36a; } .badges span { margin-left: 8px; } .title .fame { margin-top: 26px; }
 .length { display: grid; grid-template-columns: 1fr 236px; align-items: center; gap: 12px; } .length small { display: block; color: var(--dim); font-size: .8rem; }
 @media (max-width: 1180px) and (min-width: 820px) { .goals { width: 216px; } .operators { width: 236px; } .shiftbar { width: 30vw; } }
 @media (max-width: 900px) { .title .fame { display: none; } }
 @media (max-width: 819px) {
   .operators { width: auto; } .operator { grid-template-columns: 12px minmax(0, 1fr) auto; } .score { font-size: 1.02rem; } .operator .name { font-size: .72rem; } .operator .name small { display: none; } .operator .stat { grid-column: 1 / 3; font-size: .76rem; } .operator .cargo { grid-column: 1 / -1; grid-row: 3; padding: 0; gap: 5px; } .operator .cargo i { font-size: .72rem; } .operator .stat.cards { grid-column: 3; } .operator .streak { display: none; }
-  .shiftbar { top: 126px; width: calc(100vw - 20px); gap: 3px; } .shift-head b { font-size: 1rem; } .shift-head { font-size: .74rem; } .track { display: none; } .event { font-size: .72rem; margin-top: 3px; } .toast { top: 210px; padding: 8px 24px; width: 100%; } .toast b { font-size: 1.8rem; } .banner { top: 190px; } .card > button { font-size: .68rem; } .length { grid-template-columns: 1fr; } .ceremony { padding: 22px 18px; }
+  .shiftbar { top: 126px; width: calc(100vw - 20px); gap: 3px; } .shift-head b { font-size: 1rem; } .shift-head { font-size: .74rem; } .track { display: none; } .event { font-size: .72rem; margin-top: 3px; } .toast { top: 206px; padding: 4px 20px 6px; width: 100%; } .toast b { font-size: 1.35rem; } .toast span { font-size: .8rem; } .banner { top: 190px; } .card > button { font-size: .68rem; } .length { grid-template-columns: 1fr; } .ceremony { padding: 22px 18px; }
 }
 @media (max-height: 720px) and (min-width: 820px) { .goals { top: 52px; padding-block: 8px; gap: 5px; } .log { max-height: 90px; } }
 .reduced *, .reduced *::before, .reduced *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

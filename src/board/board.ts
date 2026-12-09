@@ -87,10 +87,10 @@ export class Board {
   private desired() {
     const { l, r, t, b } = this.insets;
     const vw = this.w - l - r, vh = this.h - t - b;
-    const fit = Math.min(vw / (WORLD.w - U * 0.9), vh / (WORLD.h - U * 0.6));
+    const fit = Math.min(vw / (U * 34.8), vh / (WORLD.h - U * 0.6));
     const cx = l + vw / 2, cy = t + vh / 2;
     if (this.user) return { ...this.user };
-    let k = fit, fx = WORLD.x + WORLD.w / 2, fy = WORLD.y + WORLD.h / 2;
+    let k = fit, fx = U * 1.8, fy = WORLD.y + WORLD.h / 2;
     if (fit < 0.55 && this.state && !this.attract) { // malá obrazovka: kamera sleduje dron
       k = 0.82;
       const d = this.drones[this.state.current];
@@ -418,7 +418,7 @@ export class Board {
     const c = this.ctx, t = this.amb, s = this.state;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.globalCompositeOperation = 'source-over';
-    c.fillStyle = C.void; c.fillRect(0, 0, this.w, this.h);
+    c.clearRect(0, 0, this.w, this.h); // pozadí kreslí CSS, gradient v každém snímku je drahý
     c.setTransform(this.dpr * this.cam.k, 0, 0, this.dpr * this.cam.k, this.dpr * this.cam.x, this.dpr * this.cam.y);
     c.drawImage(this.station, WORLD.x, WORLD.y, WORLD.w, WORLD.h);
     this.darkness(t);
@@ -472,7 +472,7 @@ export class Board {
     mc.setTransform(1, 0, 0, 1, 0, 0);
     mc.globalCompositeOperation = 'source-over';
     mc.clearRect(0, 0, w, h);
-    mc.fillStyle = `rgba(0,3,6,${0.2 + (1 - this.power) * 0.7})`; mc.fillRect(0, 0, w, h);
+    mc.fillStyle = `rgba(0,3,6,${0.04 + (1 - this.power) * 0.86})`; mc.fillRect(0, 0, w, h);
     mc.globalCompositeOperation = 'destination-out';
     mc.setTransform(k, 0, 0, k, -WORLD.x * k, -WORLD.y * k);
     const hole = (x: number, y: number, r: number, a: number) => drawGlow(mc, '#ffffff', x, y, r, a, r * 0.62);
@@ -776,7 +776,7 @@ export class Board {
   private zoneSigns(c: CanvasRenderingContext2D) {
     const k = Math.max(0.9, Math.min(1.7, 1 / this.cam.k));
     c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `600 ${13 * k}px "IBM Plex Mono", monospace`;
-    [[-0.9, 8.6, 1.7], [11, -0.8, 1.7], [22.9, 10, -0.9]].forEach(([x, y, z], i) => {
+    [[5.6, 14.2, -0.5], [16.6, 0.2, -0.6], [23.6, 6, -0.4]].forEach(([x, y, z], i) => {
       const [px, py] = iso(x, y, z), q = KINDS[i], text = `${q.zone}: ${q.plural}`, w = c.measureText(text).width + 34 * k, h = 24 * k;
       c.fillStyle = 'rgba(2,8,12,.86)'; c.fillRect(px - w / 2, py - h / 2, w, h);
       c.fillStyle = q.color; c.fillRect(px - w / 2, py + h / 2 - 2, w, 2);

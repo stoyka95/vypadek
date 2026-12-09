@@ -1,6 +1,6 @@
 # Výpadek
 
-Desková hra pro 2 až 4 hráče v opuštěné výzkumné stanici. Hází se dvěma kostkami: jedna tě posune, druhá nabije. Cílem je dojít k Jádru a odnést víc dat než ostatní. Hraje se u jednoho zařízení (hot-seat) nebo proti botům, v prohlížeči i offline.
+Desková hra pro 2 až 4 hráče v opuštěné výzkumné stanici. Hází se dvěma kostkami: jedna tě posune, druhá nabije. Sbíráš data, nahráváš je v Jádru a sestupuješ znovu; po třech směnách vyhrává nejvíc bodů. Délku jde zvolit: asi 15, 40 nebo 60 minut. Hraje se u jednoho zařízení (hot-seat) nebo proti botům, v prohlížeči i offline.
 
 Návrh hry je v [docs/design.md](docs/design.md), rozhodnutí a výsledky simulací v [docs/balance.md](docs/balance.md).
 
@@ -20,7 +20,7 @@ npm run dev
 | `npm run sim -- 1000` | simulace her bot proti botům |
 | `npm run map` | vygeneruje `src/data/station.json` ze `scripts/gen-map.mjs` |
 
-Adresa `/?seed=123` spustí hru s daným seedem, takže padnou stejné kostky.
+Adresa `/?seed=123` spustí hru s daným seedem, takže padnou stejné kostky. `&kol=4` nastaví počet kol ve směně (používají testy).
 
 ## Ovládání
 

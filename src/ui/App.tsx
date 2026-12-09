@@ -57,7 +57,7 @@ export function App() {
   useEffect(() => {
     if (!board) return;
     board.attract = !s;
-    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 150, b: consoleH } : size.w > 1180 ? { l: 150, r: 190, t: 96, b: 4 } : { l: 60, r: 26, t: 96, b: 8 });
+    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 150, b: consoleH } : size.w > 1180 ? { l: 84, r: 66, t: 88, b: 0 } : { l: 60, r: 26, t: 96, b: 8 });
   }, [board, s, small, consoleH, size.w]);
 
   // Cíle na rozcestí jsou vidět i klikatelné přímo na plánu.

@@ -38,7 +38,7 @@ export function ShiftBar({ s }: { s: GameState }) {
         <span>start</span><span>Jádro</span>
       </div>
       {ev && <p className="event" data-testid="event" style={{ ['--k' as string]: EVENTS[ev.id].color }}><b>{EVENTS[ev.id].name}</b> {EVENTS[ev.id].desc}</p>}
-      {!ev && next && <p className="event soon" style={{ ['--k' as string]: EVENTS[next].color }}><b>Příští kolo: {EVENTS[next].name}</b></p>}
+      {!ev && next && s.round < s.shiftLen * SHIFTS && <p className="event soon" style={{ ['--k' as string]: EVENTS[next].color }}><b>Příští kolo: {EVENTS[next].name}</b></p>}
     </section>
   );
 }
@@ -155,11 +155,11 @@ export function EndScreen({ s }: { s: GameState }) {
         <h2 id="end-title" className="stencil">Vyhrává <span className="winner" data-testid="winner">{win.name}</span></h2>
         <Chart s={s} />
         <div className="scroll-x"><table>
-          <thead><tr><th scope="col">Operátor</th>{PARTS.map(([k, l]) => <th key={k} scope="col">{l}</th>)}<th scope="col">Body</th></tr></thead>
+          <thead><tr><th scope="col">Operátor</th><th scope="col">Body</th>{PARTS.map(([k, l]) => <th key={k} scope="col">{l}</th>)}</tr></thead>
           <tbody>{rank.map(p => (
             <tr key={p.id} style={color(p.id)}>
               <th scope="row"><i className="pip" />{p.name}{p.control !== 'human' && <small>{CONTROL[p.control].replace('Bot ', '')}</small>}</th>
-              {PARTS.map(([k]) => <td key={k}>{pts(p.tally[k])}</td>)}<td className="total">{pts(p.score)}</td>
+              <td className="total">{pts(p.score)}</td>{PARTS.map(([k]) => <td key={k}>{pts(p.tally[k])}</td>)}
             </tr>
           ))}</tbody>
         </table></div>

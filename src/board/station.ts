@@ -1,5 +1,5 @@
 import { MAP, NODES } from '../engine/map';
-import { KINDS } from '../engine/content';
+import { kindOfZone, KINDS } from '../engine/content';
 import type { MapNode } from '../engine/types';
 import { box, C, cbox, Ctx, cylinder, ellipse, iso, onFloor, onWall, poly, Pt, rgba, seeded, U, WORLD } from './iso';
 
@@ -39,7 +39,7 @@ export function renderStation(scale: number): HTMLCanvasElement {
   corePlatform(c);
   SLABS.forEach(s => slabTop(c, s.r, s.kind, rnd));
   // Každý sektor má vlastní barvu podle dat, která v něm leží.
-  SLABS.filter(s => s.kind === 'room').forEach(({ r: [x0, y0, x1, y1] }, i) => poly(c, [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)], rgba(KINDS[i].color, 0.13), rgba(KINDS[i].color, 0.75), 2.5));
+  SLABS.filter(s => s.kind === 'room').forEach(({ r: [x0, y0, x1, y1] }, i) => poly(c, [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)], rgba(KINDS[i].color, 0.2), rgba(KINDS[i].color, 0.9), 3));
   floorLettering(c);
   corridors(c);
 
@@ -109,14 +109,14 @@ function slabSides(c: Ctx, [x0, y0, x1, y1]: number[]) {
     }
     c.strokeStyle = 'rgba(99,210,255,.12)'; c.beginPath(); c.moveTo(...iso(a[0], a[1], -0.2)); c.lineTo(...iso(b[0], b[1], -0.2)); c.stroke();
   };
-  face([x0, y1], [x1, y1], '#12202a');
-  face([x1, y1], [x1, y0], '#0b151b');
+  face([x0, y1], [x1, y1], '#24404f');
+  face([x1, y1], [x1, y0], '#182d38');
 }
 
 function slabTop(c: Ctx, [x0, y0, x1, y1]: number[], kind: string, rnd: () => number) {
   const P: Pt[] = [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)];
   const g = c.createLinearGradient(P[3][0], P[0][1], P[1][0], P[2][1]);
-  g.addColorStop(0, '#172a35'); g.addColorStop(1, '#0e1b22');
+  g.addColorStop(0, '#2b4757'); g.addColorStop(1, '#1b303c');
   poly(c, P, g);
   c.save();
   c.beginPath(); P.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.clip();
@@ -173,14 +173,14 @@ function corridors(c: Ctx) {
   };
   for (const e of EDGES) strip(e.a, e.b, e.kind === 'shaft' ? 0.5 : 0.58, '#04090c', null);
   for (const e of EDGES) {
-    if (e.kind === 'main') strip(e.a, e.b, 0.46, '#233c49', rgba(C.azure, 0.55));
-    if (e.kind === 'archive') strip(e.a, e.b, 0.46, '#1b2f3a', rgba(C.ice, 0.28));
+    if (e.kind === 'main') strip(e.a, e.b, 0.47, '#3b6478', rgba(C.azure, 0.95));
+    if (e.kind === 'archive') strip(e.a, e.b, 0.47, '#2c4552', rgba(KINDS[Math.max(0, Math.min(2, kindOfZone(e.b.zone)))].color, 0.7));
     if (e.kind === 'shaft') {
-      strip(e.a, e.b, 0.36, '#070d11', rgba(C.dim, 0.35));
+      strip(e.a, e.b, 0.36, '#0a1116', rgba('#ffd36a', 0.6));
       const l = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
       for (let d = 0.6; d < l - 0.4; d += 0.28) { // šipky na dně šachty
         const x = e.a.x + ((e.b.x - e.a.x) * d) / l, y = e.a.y + ((e.b.y - e.a.y) * d) / l, ang = Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x);
-        onFloor(c, x, y, 0, () => { c.rotate(ang); c.strokeStyle = 'rgba(127,154,168,.22)'; c.lineWidth = 0.05; c.beginPath(); c.moveTo(-0.08, -0.2); c.lineTo(0.06, 0); c.lineTo(-0.08, 0.2); c.stroke(); });
+        onFloor(c, x, y, 0, () => { c.rotate(ang); c.strokeStyle = 'rgba(255,211,106,.5)'; c.lineWidth = 0.06; c.beginPath(); c.moveTo(-0.08, -0.2); c.lineTo(0.06, 0); c.lineTo(-0.08, 0.2); c.stroke(); });
       }
     }
   }
@@ -196,7 +196,7 @@ function walls(c: Ctx, add: Add, rnd: () => number) {
       const s = from + i * w, e = s + w, k = rnd();
       const depth = axis === 'x' ? s + fix - 0.4 : s + fix - 0.4;
       add(depth, 0, () => {
-        const f = { top: '#2a414e', left: '#14222b', right: '#101c24', edge: 'rgba(140,210,240,.4)' };
+        const f = { top: '#41606f', left: '#24404e', right: '#1c323e', edge: 'rgba(140,210,240,.4)' };
         if (axis === 'x') box(c, s, fix - 0.16, e, fix, 0, H, f); else box(c, fix - 0.16, s, fix, e, 0, H, f);
         const panel = () => {
           c.strokeStyle = 'rgba(99,180,215,.2)'; c.lineWidth = 0.02;
@@ -362,7 +362,7 @@ function pad(c: Ctx, n: MapNode) {
   for (const i of [2, 3, 4, 5, 6]) poly(c, [lo[i], lo[(i + 1) % 8], hi[(i + 1) % 8], hi[i]], i < 4 ? '#16262f' : '#1e333e');
   const [px, py] = iso(n.x, n.y, h);
   const g = c.createRadialGradient(px, py, 2, px, py, U * 0.75);
-  g.addColorStop(0, rgba(col, 0.42)); g.addColorStop(1, '#14232c');
+  g.addColorStop(0, rgba(col, 0.7)); g.addColorStop(1, rgba(col, 0.22));
   poly(c, hi, '#101c23'); poly(c, hi, g, rgba(col, n.type === 'corridor' ? 0.55 : 0.95), 1.5);
   poly(c, ring(h, 0.09), null, rgba(col, 0.28), 0.8);
   onFloor(c, n.x, n.y, h, () => {

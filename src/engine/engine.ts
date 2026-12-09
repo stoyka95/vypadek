@@ -6,7 +6,7 @@ import type { Command, EnergyReason, FieldType, GameEvent, GameOptions, GameStat
 
 export const SHIFTS = 3;
 export const RULES = {
-  startEnergy: [1, 2, 5, 6], power: 3, toll: 1, dockCost: 3, hand: 3, maxCrates: 3,
+  startEnergy: [0, 3, 8, 12], power: 3, toll: 1, dockCost: 3, hand: 3, maxCrates: 3,
   data: 100, set: 200, descent: 150, first: 100, lastShift: 1.5,
   comboStep: 10, comboMax: 5, award: 200, duel: 50, crate: 20, leftData: 50, leftEnergy: 5, noise: 2, clock: 3, clockMax: 1, cardCost: 4,
 };

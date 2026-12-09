@@ -83,7 +83,7 @@ test('hod, přiřazení, zpět a znovu: kostky se nepřehodí', async ({ page })
   await expect(id(page, 'assign-0')).toBeVisible();
   await expect(moves).toHaveCount(0);
   expect(await dice()).toEqual(before);
-  await expect(id(page, 'energy-0')).toHaveText('1');
+  await expect(id(page, 'energy-0')).toHaveText('0');
   await id(page, 'redo').click();
   await expect(id(page, 'energy-0')).toHaveText(energy!);
   await expect(moves).toHaveCount(1);
@@ -99,7 +99,7 @@ test('kostka jde přetáhnout na pohyb i na energii', async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(slot.x + slot.width / 2, slot.y + slot.height / 2, { steps: 6 });
   await page.mouse.up();
-  await expect(id(page, 'energy-0')).toHaveText(String(1 + Math.ceil(other / 2)), { timeout: 8000 });
+  await expect(id(page, 'energy-0')).toHaveText(String(Math.ceil(other / 2)), { timeout: 8000 });
 });
 
 test('větev jde zvolit i kliknutím na popisek v plánu', async ({ page }) => {
