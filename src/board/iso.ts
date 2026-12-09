@@ -2,9 +2,12 @@
 export const U = 44;
 export type Pt = [number, number];
 export const iso = (x: number, y: number, z = 0): Pt => [(x - y) * U, ((x + y) * U) / 2 - z * U];
+/** Plán hry kreslí o něco plošší pohled: na širokou obrazovku se vejde větší. (Návod zůstává u 2:1.) */
+export const TILT = 0.42;
+export const proj = (x: number, y: number, z = 0): Pt => [(x - y) * U, (x + y) * U * TILT - z * U];
 
 /** Hranice světa v pixelech (stanice i s okolím). */
-export const WORLD = { x: -17.6 * U, y: 0.8 * U, w: 37.2 * U, h: 19.4 * U };
+export const WORLD = { x: -17.6 * U, y: -1 * U, w: 37.2 * U, h: 18.6 * U };
 
 export const C = {
   void: '#010304', azure: '#63d2ff', phosphor: '#6dffb0', danger: '#ff4242', ice: '#dff5ff',
@@ -27,25 +30,25 @@ export function poly(c: Ctx, pts: Pt[], fill?: string | CanvasGradient | null, s
 export interface Faces { top: string; left: string; right: string; edge?: string }
 /** Kvádr: viditelná je horní stěna, stěna k +y (vlevo dole) a k +x (vpravo dole). */
 export function box(c: Ctx, x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, f: Faces) {
-  poly(c, [iso(x0, y1, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x0, y1, z1)], f.left);
-  poly(c, [iso(x1, y0, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x1, y0, z1)], f.right);
-  poly(c, [iso(x0, y0, z1), iso(x1, y0, z1), iso(x1, y1, z1), iso(x0, y1, z1)], f.top, f.edge, 1);
+  poly(c, [proj(x0, y1, z0), proj(x1, y1, z0), proj(x1, y1, z1), proj(x0, y1, z1)], f.left);
+  poly(c, [proj(x1, y0, z0), proj(x1, y1, z0), proj(x1, y1, z1), proj(x1, y0, z1)], f.right);
+  poly(c, [proj(x0, y0, z1), proj(x1, y0, z1), proj(x1, y1, z1), proj(x0, y1, z1)], f.top, f.edge, 1);
 }
 export function cbox(c: Ctx, x: number, y: number, w: number, d: number, z: number, h: number, f: Faces) {
   box(c, x - w / 2, y - d / 2, x + w / 2, y + d / 2, z, z + h, f);
 }
 
 export function ellipse(c: Ctx, x: number, y: number, z: number, r: number, fill?: string | CanvasGradient | null, stroke?: string | null, lw = 1, a0 = 0, a1 = Math.PI * 2) {
-  const [px, py] = iso(x, y, z);
+  const [px, py] = proj(x, y, z);
   c.beginPath();
-  c.ellipse(px, py, r * U * Math.SQRT2, (r * U * Math.SQRT2) / 2, 0, a0, a1);
+  c.ellipse(px, py, r * U * Math.SQRT2, r * U * Math.SQRT2 * TILT, 0, a0, a1);
   if (fill) { c.fillStyle = fill; c.fill(); }
   if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw; c.stroke(); }
 }
 export function cylinder(c: Ctx, x: number, y: number, r: number, z0: number, z1: number, side: [string, string, string], top: string, edge?: string) {
-  const [bx, by] = iso(x, y, z0);
-  const [tx, ty] = iso(x, y, z1);
-  const rx = r * U * Math.SQRT2, ry = rx / 2;
+  const [bx, by] = proj(x, y, z0);
+  const [tx, ty] = proj(x, y, z1);
+  const rx = r * U * Math.SQRT2, ry = rx * TILT;
   const g = c.createLinearGradient(bx - rx, 0, bx + rx, 0);
   g.addColorStop(0, side[0]); g.addColorStop(0.35, side[1]); g.addColorStop(1, side[2]);
   c.beginPath();
@@ -59,17 +62,17 @@ export function cylinder(c: Ctx, x: number, y: number, r: number, z0: number, z1
 
 /** Kreslí v rovině podlahy: uvnitř platí jednotky mřížky se středem v (x, y). */
 export function onFloor(c: Ctx, x: number, y: number, z: number, draw: () => void) {
-  const [px, py] = iso(x, y, z);
+  const [px, py] = proj(x, y, z);
   c.save();
-  c.transform(U, U / 2, -U, U / 2, px, py);
+  c.transform(U, U * TILT, -U, U * TILT, px, py);
   draw();
   c.restore();
 }
 /** Kreslí na stěnu podél osy x ('x') nebo y ('y'); svislá osa míří dolů. */
 export function onWall(c: Ctx, axis: 'x' | 'y', x: number, y: number, z: number, draw: () => void) {
-  const [px, py] = iso(x, y, z);
+  const [px, py] = proj(x, y, z);
   c.save();
-  if (axis === 'x') c.transform(U, U / 2, 0, U, px, py); else c.transform(U, -U / 2, 0, U, px, py);
+  c.transform(U, axis === 'x' ? U * TILT : -U * TILT, 0, U, px, py);
   draw();
   c.restore();
 }

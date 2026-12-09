@@ -24,7 +24,7 @@ async function start(page: Page, seed: number, opts: { humans?: number[]; overse
 }
 /** Počká, až je na tahu člověk a nic neběží. */
 async function ready(page: Page) {
-  await expect.poll(async () => (await id(page, 'end').isVisible()) || (await id(page, 'ceremony').isVisible()) || !(await page.getByText(/Bot rozhoduje|Probíhá tah|Kostky hledají/).isVisible()), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await id(page, 'end').isVisible()) || (await id(page, 'ceremony').isVisible()) || ((await phase(page)) ?? 'busy') !== 'busy', { timeout: 30_000 }).toBe(true);
 }
 /** Odehraje jedno rozhodnutí člověka. Vrací false, když hra skončila. */
 async function decide(page: Page, prefer: 'shaft' | 'archive' | 'main'): Promise<boolean> {
@@ -87,6 +87,44 @@ test('hod, přiřazení, zpět a znovu: kostky se nepřehodí', async ({ page })
   await id(page, 'redo').click();
   await expect(id(page, 'energy-0')).toHaveText(energy!);
   await expect(moves).toHaveCount(1);
+});
+
+test('kostky se zakutálí jednou za hod a jinak leží', async ({ page }) => {
+  // Druhý hráč má na začátku 3 energie, takže může rovnou přetaktovat.
+  await page.addInitScript(() => {
+    const w = window as Window & { tumbles?: string[] };
+    w.tumbles = [];
+    document.addEventListener('animationstart', e => { if (/^tumble2?$/.test(e.animationName)) w.tumbles!.push(e.animationName); }, true);
+  });
+  const tumbles = () => page.evaluate(() => (window as Window & { tumbles?: string[] }).tumbles!.slice().sort());
+  const pairs = (n: number) => [...Array(n).fill('tumble'), ...Array(n).fill('tumble2')];
+  await start(page, 21, { humans: [1], players: 2 });
+  expect(await tumbles()).toEqual([]);
+
+  // Celé tahy obou hráčů: hod, přetaktování, pohyb, rozcestí, pole i konec tahu.
+  let rolls = 0, clocked = false, branched = false;
+  for (let n = 0; n < 80 && !(rolls >= 4 && clocked && branched); n++) {
+    await ready(page);
+    const f = await phase(page);
+    if (f === 'branch') branched = true;
+    if (f === 'assign' && await id(page, 'overclock').isEnabled().catch(() => false)) { await id(page, 'overclock').click(); clocked = true; await ready(page); }
+    if (f === 'roll') rolls++;
+    if (f === 'roll') await id(page, 'roll').click(); else await decide(page, 'archive');
+    await ready(page);
+    expect(await tumbles(), `po kroku ${n} (${f})`).toEqual(pairs(rolls));
+  }
+  expect(clocked).toBe(true);
+  expect(branched).toBe(true);
+
+  // Zpět, znovu, pauza ani nastavení nic nehází.
+  if (await id(page, 'undo').isEnabled()) { await id(page, 'undo').click(); await page.waitForTimeout(400); await id(page, 'redo').click(); }
+  await id(page, 'pause').click();
+  await expect(id(page, 'paused')).toBeVisible();
+  await page.keyboard.press('p');
+  await id(page, 'settings').click();
+  await id(page, 'close').click();
+  await page.waitForTimeout(600);
+  expect(await tumbles()).toEqual(pairs(rolls));
 });
 
 test('kostka jde přetáhnout na pohyb i na energii', async ({ page }) => {

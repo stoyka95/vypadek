@@ -1,8 +1,10 @@
-import { NODES, SHAFTS, MAP } from '../engine/map';
+import { MAP, NODES, SHAFT_AT, SHAFTS } from '../engine/map';
 import { CARDS, EVENTS, KINDS, kindOfZone } from '../engine/content';
-import type { GameEvent, GameState } from '../engine/types';
-import { C, drawGlow, iso, onFloor, PLAYER_COLORS, PLAYER_SIDES, poly, Pt, rgba, U, WORLD, ellipse } from './iso';
-import { CORE, EDGES, LAMPS, renderStation, TYPE_COLOR } from './station';
+import type { FieldType, GameEvent, GameState } from '../engine/types';
+import { C, drawGlow, proj as iso, PLAYER_COLORS, PLAYER_SIDES, poly, Pt, rgba, U, WORLD, ellipse } from './iso';
+import { Labels, type Box, type Want } from './labels';
+import { CAPTION, colorOf, drawPad, icon, mix, PAD_Z } from './pads';
+import { CORE, ORB, renderStation, SIGNS } from './station';
 import { sfx } from '../game/audio';
 
 interface Drone { x: number; y: number; z: number; tx: number; ty: number; busy: boolean; trail: { x: number; y: number; z: number; t: number }[] }
@@ -13,7 +15,12 @@ export interface Insets { l: number; r: number; t: number; b: number }
 export type Anchor = { node: string; el: HTMLElement; dy?: number };
 
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
-const PAD_Z = 0.11;
+
+/** Co má být vidět, když je na obrazovce celá stanice: pole s popisky a cedule (v pixelech světa). */
+const STAGE: (Box & { cost: number })[] = [
+  ...MAP.nodes.map(n => { const [x, y] = iso(n.x, n.y), big = n.type === 'start'; return { x: x - (big ? 84 : 42), y: y - (big ? 92 : 42), w: big ? 168 : 84, h: big ? 130 : 70, cost: n.type === 'corridor' ? 0.5 : big ? 4 : 1 }; }),
+  ...SIGNS.map(p => { const [ax, ay] = iso(p.x0, p.y0, p.z1), [bx, by] = iso(p.x1, p.y1, p.z1); return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(ax - bx), h: Math.abs(ay - by) + 60, cost: 2 }; }),
+];
 
 /** Plátno s hrou. Vlastní herní hodiny: pauza je zastaví, rychlost je násobí, přeskočení je dožene. */
 export class Board {
@@ -30,7 +37,6 @@ export class Board {
   private parts: Particle[] = [];
   private floats: Float[] = [];
   private rings: Ring[] = [];
-  private motes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), s: 0.4 + Math.random() * 1.4, p: Math.random() * 9 }));
   private state: GameState | null = null;
   private owners: Record<string, { color: string; at: number }> = {};
   private hack: { shaft: string; color: string; t0: number; dur: number } | null = null;
@@ -46,6 +52,12 @@ export class Board {
   private w = 1;
   private h = 1;
   private anchors: Anchor[] = [];
+  private anchorBoxes: Box[] = [];
+  private vignette = document.createElement('canvas');
+  private labels = new Labels();
+  private laid = '';          // podpis posledního rozmístění popisků
+  private ui: Box[] = [];     // panely nad plánem, pod které popisky nepatří
+  private uiAt = 0;
   private hover: string | null = null;
   private crates = new Map<string, number>();
   private bolts: { a: number; b: number; t: number }[] = [];
@@ -66,13 +78,14 @@ export class Board {
   constructor(private cv: HTMLCanvasElement) {
     this.ctx = cv.getContext('2d')!;
     this.build();
-    document.fonts?.load('800 20px "Big Shoulders Stencil Display"', 'ÁŘÍ').then(() => this.build()).catch(() => {});
+    Promise.all([document.fonts?.load('800 20px "Big Shoulders Stencil Display"', 'JÁDROŘÍ123'), document.fonts?.load('600 13px "IBM Plex Mono"', 'Energie ěšíá')])
+      .then(() => { this.build(); this.labels.reset(); this.laid = ''; }).catch(() => {});
     this.bindPointer();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
   private build() {
-    this.station = renderStation(Math.min(2.2, Math.max(1.4, (window.devicePixelRatio || 1) * 1.15)));
+    this.station = renderStation(Math.min(2.4, Math.max(1.6, (window.devicePixelRatio || 1) * 1.2)));
   }
   destroy() { cancelAnimationFrame(this.raf); }
 
@@ -81,25 +94,64 @@ export class Board {
     this.w = w; this.h = h;
     this.cv.width = Math.round(w * this.dpr); this.cv.height = Math.round(h * this.dpr);
     Object.assign(this.cam, this.desired());
+    if (this.labels.dpr !== this.dpr) { this.labels.dpr = this.dpr; this.labels.reset(); }
+    this.laid = '';
+    // Ztmavení okrajů se spočítá jednou; v každém snímku by bylo drahé.
+    const v = this.vignette, vw = (v.width = Math.max(1, Math.round(w / 8))), vh = (v.height = Math.max(1, Math.round(h / 8))), vc = v.getContext('2d')!;
+    const g = vc.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * 0.55, vw / 2, vh / 2, Math.hypot(vw, vh) * 0.58);
+    g.addColorStop(0, 'rgba(0,2,4,0)'); g.addColorStop(1, 'rgba(0,2,4,.55)');
+    vc.fillStyle = g; vc.fillRect(0, 0, vw, vh);
   }
   setInsets(i: Insets) { this.insets = i; }
   setAnchors(a: Anchor[]) { this.anchors = a; }
 
   // ---- kamera ----
+  private get fit() {
+    const { l, r, t, b } = this.insets;
+    return Math.min((this.w - l - r) / (U * 34.8), (this.h - t - b) / (U * 17.4));
+  }
+  /** Malá obrazovka: celá stanice by nebyla čitelná, kamera proto sleduje figurku. */
+  private get small() { return this.w < 820 && !!this.state && !this.attract; }
   private desired() {
     const { l, r, t, b } = this.insets;
-    const vw = this.w - l - r, vh = this.h - t - b;
-    const fit = Math.min(vw / (U * 34.8), vh / (WORLD.h - U * 0.6));
-    const cx = l + vw / 2, cy = t + vh / 2;
     if (this.user) return { ...this.user };
-    let k = fit, fx = U * 1.8, fy = WORLD.y + WORLD.h / 2;
-    if (fit < 0.55 && this.state && !this.attract) { // malá obrazovka: kamera sleduje dron
-      k = 0.82;
-      const d = this.drones[this.state.current];
-      if (d) [fx, fy] = iso(d.x, d.y);
+    if (this.attract || !this.state) {
+      const k = Math.max(this.fit, (this.h / WORLD.h) * 1.05), q = this.reduced ? 0 : 1;
+      return { k, x: this.w / 2 - (U * 1.8 + Math.sin(this.amb * 0.05) * 40 * q) * k, y: this.h / 2 - (WORLD.y + WORLD.h / 2 + Math.cos(this.amb * 0.04) * 14 * q) * k };
     }
-    if (this.attract) { k = Math.max(fit, (this.h / WORLD.h) * 1.05); fx += Math.sin(this.amb * 0.08) * 60; fy += Math.cos(this.amb * 0.06) * 20; }
-    return { x: cx - fx * k, y: cy - fy * k, k };
+    if (this.small) {
+      const k = 0.82, d = this.drones[this.state.current], [fx, fy] = d ? iso(d.x, d.y) : iso(10, 10);
+      return { k, x: l + (this.w - l - r) / 2 - fx * k, y: t + (this.h - t - b) / 2 - fy * k };
+    }
+    return this.framed();
+  }
+  private frameKey = '';
+  private frameView = { x: 0, y: 0, k: 1 };
+  /** Celá stanice co největší tak, aby žádné pole neskončilo pod panelem rozhraní. Přepočítá se jen při změně rozměrů. */
+  private framed() {
+    const { t, b } = this.insets, W = this.w, H = this.h;
+    this.measure(performance.now());
+    // Panely u krajů. Pravý sloupec mění výšku podle hráče, proto se bere celý: plán se kvůli němu nesmí hýbat.
+    const side = this.ui.filter(u => u.w < W * 0.4 && u.h > 60 && u.y + u.h < H - b + 8 && (u.x < W * 0.05 || u.x + u.w > W * 0.95)).map(u => ({ ...u, h: u.x > W / 2 ? H - u.y : Math.ceil(u.h / 24) * 24 }));
+    const key = JSON.stringify([W, H, t, b, side]);
+    if (key === this.frameKey) return this.frameView;
+    this.frameKey = key;
+    let best = { score: -Infinity, x: 0, y: 0, k: 1 };
+    const x0 = Math.min(...STAGE.map(p => p.x)), x1 = Math.max(...STAGE.map(p => p.x + p.w)), y0 = Math.min(...STAGE.map(p => p.y)), y1 = Math.max(...STAGE.map(p => p.y + p.h));
+    for (let k = 1.6; k >= 0.5; k -= 0.02) {
+      if (k < best.score) break;
+      const sx = W - 24 - (x1 - x0) * k, sy = H - t - b - (y1 - y0) * k;
+      if (sx < 0 || sy < 0) continue;
+      for (let i = 0; i <= 12; i++) for (let j = 0; j <= 6; j++) {
+        const x = 12 + (sx * i) / 12 - x0 * k, y = t + (sy * j) / 6 - y0 * k;
+        let under = 0;
+        for (const p of STAGE) for (const u of side) if (p.x * k + x < u.x + u.w && (p.x + p.w) * k + x > u.x && p.y * k + y < u.y + u.h && (p.y + p.h) * k + y > u.y) { under += p.cost; break; }
+        const score = k - under * 0.06 - Math.abs(i - 6) * 0.0008 - Math.abs(j - 3) * 0.0008;
+        if (score > best.score) best = { score, x, y, k };
+      }
+    }
+    if (best.score === -Infinity) { const k = this.fit; best = { score: 0, k, x: W / 2 - U * 1.45 * k, y: (t + H - b) / 2 - ((y0 + y1) / 2) * k }; }
+    return (this.frameView = { x: best.x, y: best.y, k: best.k });
   }
   resetView() { this.user = null; }
   get following() { return !this.user; }
@@ -165,7 +217,8 @@ export class Board {
     const same = s.players.filter(q => q.node === p.node).map(q => q.id);
     if (same.length === 1) return [n.x, n.y];
     const a = (same.indexOf(i) / same.length) * Math.PI * 2 - Math.PI / 4;
-    return [n.x + Math.cos(a) * 0.38, n.y + Math.sin(a) * 0.38];
+    const r = n.type === 'start' ? 0.72 : 0.42;
+    return [n.x + Math.cos(a) * r, n.y + Math.sin(a) * r];
   }
   /** Nastaví zobrazený stav; figurky, které se nehýbou, dojedou na místo. */
   sync(s: GameState | null, hard = false) {
@@ -389,12 +442,17 @@ export class Board {
     }
     this.step(dt, dt * this.speed);
     const d = this.desired(), e = this.user ? 1 : 1 - Math.exp(-raw * 5);
-    this.cam.x += (d.x - this.cam.x) * e; this.cam.y += (d.y - this.cam.y) * e; this.cam.k += (d.k - this.cam.k) * e;
-    this.draw();
+    const still = Math.abs(d.x - this.cam.x) + Math.abs(d.y - this.cam.y) < 0.2 && Math.abs(d.k - this.cam.k) < 0.0005;
+    if (still) Object.assign(this.cam, d);
+    else { this.cam.x += (d.x - this.cam.x) * e; this.cam.y += (d.y - this.cam.y) * e; this.cam.k += (d.k - this.cam.k) * e; }
+    this.draw(raw);
+    this.anchorBoxes = [];
     for (const a of this.anchors) {
-      const [sx, y] = this.screen(a.node, 0.6), half = a.el.offsetWidth / 2 + 4;
+      const [sx, y] = this.screen(a.node, 0.85), half = a.el.offsetWidth / 2 + 4;
       const x = Math.min(Math.max(sx, half), this.w - half);
       a.el.style.transform = `translate(${x.toFixed(1)}px, ${(y + (a.dy ?? 0)).toFixed(1)}px) translate(-50%, -100%)`;
+      const ah = a.el.offsetHeight;
+      this.anchorBoxes.push({ x: Math.round(x - half), y: Math.round(y + (a.dy ?? 0) - ah), w: half * 2, h: ah });
     }
   };
   private step(dt: number, gdt: number) {
@@ -416,36 +474,30 @@ export class Board {
     this.rings = this.rings.filter(r => r.t < r.dur);
   }
 
-  private draw() {
+  private draw(raw: number) {
     const c = this.ctx, t = this.amb, s = this.state;
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const world = () => c.setTransform(this.dpr * this.cam.k, 0, 0, this.dpr * this.cam.k, this.dpr * this.cam.x, this.dpr * this.cam.y);
+    const screen = () => c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    screen();
     c.globalCompositeOperation = 'source-over';
     c.clearRect(0, 0, this.w, this.h); // pozadí kreslí CSS, gradient v každém snímku je drahý
-    c.setTransform(this.dpr * this.cam.k, 0, 0, this.dpr * this.cam.k, this.dpr * this.cam.x, this.dpr * this.cam.y);
+    world();
     c.drawImage(this.station, WORLD.x, WORLD.y, WORLD.w, WORLD.h);
-    this.darkness(t);
+    if (this.power < 1) this.darkness();
 
-    c.globalCompositeOperation = 'lighter';
-    this.lights(c, t);
-    this.currents(c, t);
-    this.reactorFx(c, t);
-    c.globalCompositeOperation = 'source-over';
+    this.breath(c, t);
     for (const id of this.dark) this.deadPad(c, id);
-    if (s) this.shaftState(c, t);
+    if (s) this.shaftState(c);
     this.marks(c, t);
     for (const r of this.rings) if (r.t > 0) {
       const k = r.t / r.dur;
       ellipse(c, r.x, r.y, r.z, r.max * (0.15 + 0.85 * (1 - (1 - k) ** 2)), null, rgba(r.color, (1 - k) * 0.9), 2.5 * (1 - k) + 0.5);
     }
 
-    // Hologramy polí a figurky odzadu dopředu
+    // Zásilky a figurky odzadu dopředu
     const items: { k: number; d: () => void }[] = [];
-    for (const n of MAP.nodes) {
-      const type = this.dark.has(n.id) ? 'interference' : n.type;
-      if (type !== 'corridor' && type !== 'start' && type !== 'core' && type !== 'junction') items.push({ k: n.x + n.y - 0.2, d: () => this.holo(c, n.id, type, t) });
-    }
-    for (const [id, at] of this.crates) { const n = NODES[id]; items.push({ k: n.x + n.y - 0.1, d: () => this.crate(c, n.x, n.y, Math.min(1, (this.clock - at) / 0.8), t) }); }
-    if (s) this.drones.forEach((d, i) => items.push({ k: d.x + d.y, d: () => this.drone(c, d, i, t, s) }));
+    for (const [id, at] of this.crates) { const n = NODES[id]; items.push({ k: n.x + n.y - 0.1, d: () => this.crate(c, n.x, n.y, Math.min(1, (this.clock - at) / 0.8)) }); }
+    if (s) this.drones.forEach((d, i) => items.push({ k: d.x + d.y, d: () => this.drone(c, d, i, s) }));
     if (this.eye) { const e = this.eye; items.push({ k: e.x + e.y + 0.01, d: () => this.overseer(c, e, t) }); }
     items.sort((a, b) => a.k - b.k).forEach(i => i.d());
 
@@ -454,246 +506,125 @@ export class Board {
     c.globalAlpha = 1;
     this.links(c);
     c.globalCompositeOperation = 'source-over';
-    if (s) this.zoneSigns(c);
+
+    screen();
+    c.drawImage(this.vignette, 0, 0, this.w, this.h);
+    if (s && !this.attract) { this.arrange(s); this.labels.draw(c, this.reduced ? 1 : raw); this.names(c, s); }
+    world();
     this.floating(c);
-    this.atmosphere(c, t);
+    screen();
     if (this.wash) { c.globalCompositeOperation = 'lighter'; c.fillStyle = rgba(this.wash.color, 0.1 * Math.sin((Math.PI * this.wash.t) / 1.6)); c.fillRect(0, 0, this.w, this.h); c.globalCompositeOperation = 'source-over'; }
     if (this.glitch > 0) this.tear(c);
   }
 
-  private flick(ph: number) { // porucha zářivky: většinu času svítí, občas škubne
-    if (this.reduced) return 0.8;
-    const a = Math.sin(this.amb * 1.3 + ph) + Math.sin(this.amb * 2.9 + ph * 1.7);
-    return a > 1.55 ? 0.35 + 0.4 * Math.abs(Math.sin(this.amb * 13 + ph)) : 0.85;
-  }
-
-  private darkness(t: number) {
+  /** Náběh osvětlení: místnosti se rozsvítí postupně. Jakmile svítí všechno, nic se nekreslí. */
+  private darkness() {
     const k = 0.2, m = this.mask, mc = this.maskCtx;
     const w = Math.ceil(WORLD.w * k), h = Math.ceil(WORLD.h * k);
     if (m.width !== w) { m.width = w; m.height = h; }
     mc.setTransform(1, 0, 0, 1, 0, 0);
     mc.globalCompositeOperation = 'source-over';
     mc.clearRect(0, 0, w, h);
-    mc.fillStyle = `rgba(0,3,6,${0.04 + (1 - this.power) * 0.86})`; mc.fillRect(0, 0, w, h);
+    mc.fillStyle = `rgba(0,3,6,${(1 - this.power) * 0.9})`; mc.fillRect(0, 0, w, h);
     mc.globalCompositeOperation = 'destination-out';
     mc.setTransform(k, 0, 0, k, -WORLD.x * k, -WORLD.y * k);
     const hole = (x: number, y: number, r: number, a: number) => drawGlow(mc, '#ffffff', x, y, r, a, r * 0.62);
-    for (const n of MAP.nodes) {
-      const lit = !this.dark.has(n.id) && this.power > 0.2 + ((n.x + n.y) % 7) * 0.1;
-      if (lit) hole(...iso(n.x, n.y), 95, n.type === 'corridor' ? 0.45 : 0.7);
-    }
-    for (const l of LAMPS) if (l.kind !== 'led') hole(...iso(l.x, l.y, l.z), l.r * 2.2, 0.5 * (l.kind === 'flicker' ? this.flick(l.ph) : 0.8) * this.power);
+    for (const n of MAP.nodes) if (this.power > 0.2 + ((n.x + n.y) % 7) * 0.1) hole(...iso(n.x, n.y), 95, 0.7);
     for (const d of this.drones) hole(...iso(d.x, d.y, 0.2), 190, 0.95);
-    hole(...iso(CORE.x, CORE.y, 0.4), 420, (0.75 + 0.15 * Math.sin(t * 1.1)) * this.power);
-    for (const g of this.targets) hole(...iso(NODES[g.node].x, NODES[g.node].y), 150, 0.9);
+    hole(...iso(CORE.x, CORE.y, 0.4), 420, 0.75 * this.power);
     this.ctx.drawImage(m, WORLD.x, WORLD.y, WORLD.w, WORLD.h);
   }
 
-  private lights(c: CanvasRenderingContext2D, t: number) {
-    const P = this.power;
-    for (const l of LAMPS) {
-      const [x, y] = iso(l.x, l.y, l.z);
-      const a = l.kind === 'led' ? (Math.sin(t * 5 + l.ph) > 0.2 ? 0.9 : 0.1) : l.kind === 'flicker' ? 0.34 * this.flick(l.ph) : l.kind === 'tank' ? 0.3 + 0.08 * Math.sin(t * 1.4 + l.ph) : 0.22;
-      drawGlow(c, l.color, x, y, l.r, a * P);
-      if (l.kind === 'flicker' || l.kind === 'steady') drawGlow(c, l.color, x, y, 5, 0.8 * a * 2 * P);
-    }
-    for (const n of MAP.nodes) {
-      const type = this.dark.has(n.id) ? 'interference' : n.type;
+  /** Jediný pohyb v klidu: Jádro a data zvolna dýchají. */
+  private breath(c: CanvasRenderingContext2D, t: number) {
+    const b = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 1.15);
+    c.globalCompositeOperation = 'lighter';
+    for (const n of MAP.nodes) if (n.type === 'fragment' && !this.dark.has(n.id)) {
       const [x, y] = iso(n.x, n.y, PAD_Z);
-      const pulse = type === 'power' ? 0.28 + 0.14 * Math.sin(t * 2.4 + n.x * 1.4 + n.y) : type === 'interference' ? 0.2 + 0.14 * Math.abs(Math.sin(t * 3.1 + n.x * 5)) : type === 'corridor' ? 0.06 : 0.17;
-      drawGlow(c, TYPE_COLOR[type], x, y, 52, pulse * P, 30);
+      drawGlow(c, colorOf(n), x, y - 12, 46, (0.12 + 0.22 * b) * this.power, 38);
     }
-    this.drones.forEach((d, i) => {
-      const [x, y] = iso(d.x, d.y, 0);
-      drawGlow(c, PLAYER_COLORS[i], x, y, 80, this.state?.current === i ? 0.34 : 0.18, 44);
-    });
+    const [cx, cy] = iso(CORE.x, CORE.y, ORB), r = 1 + this.shock * 1.4;
+    drawGlow(c, C.azure, cx, cy, 170 * r, (0.12 + 0.2 * b + this.shock * 0.4) * this.power);
+    drawGlow(c, C.ice, cx, cy, 34 * r, (0.2 + 0.25 * b + this.shock * 0.3) * this.power);
+    // Světlo pod figurkou hráče na tahu ukazuje, kde právě jsi.
+    this.drones.forEach((d, i) => { const [x, y] = iso(d.x, d.y, 0); drawGlow(c, PLAYER_COLORS[i], x, y, 96, this.state?.current === i ? 0.4 : 0.14, 52); });
+    c.globalCompositeOperation = 'source-over';
   }
 
-  /** Proud tekoucí po vedení hlavní chodbou od Jádra. */
-  private currents(c: CanvasRenderingContext2D, t: number) {
-    if (this.power < 0.6) return;
-    EDGES.forEach((e, i) => {
-      if (e.kind === 'shaft') return;
-      if (this.dark.has(e.a.id) && this.dark.has(e.b.id)) return;
-      const ph = (t * 0.42 + i * 0.37) % 1.6;
-      if (ph > 1) return;
-      const k = 1 - ph;
-      const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, l = Math.hypot(dx, dy), ox = (-dy / l) * 0.46, oy = (dx / l) * 0.46;
-      const col = e.kind === 'main' ? C.phosphor : C.azure;
-      for (let j = 0; j < 5; j++) {
-        const q = Math.min(1, k + j * 0.03);
-        const [x, y] = iso(e.a.x + dx * q + ox, e.a.y + dy * q + oy, 0.02);
-        drawGlow(c, col, x, y, 7 - j, (e.kind === 'main' ? 0.75 : 0.4) * (1 - j / 5), 4);
-      }
-    });
-  }
-
-  private reactorFx(c: CanvasRenderingContext2D, t: number) {
-    const { x, y } = CORE, P = this.power, boost = 1 + this.shock * 1.6;
-    const [cx, cy] = iso(x, y, 1.75 + Math.sin(t * 0.9) * 0.08);
-    // Světelný sloup
-    const [bx, by] = iso(x, y, 0.8);
-    const g = c.createLinearGradient(0, by, 0, by - 320);
-    g.addColorStop(0, rgba(C.azure, 0.34 * P * Math.min(1.6, boost))); g.addColorStop(1, rgba(C.azure, 0));
-    c.fillStyle = g;
-    c.beginPath(); c.moveTo(bx - 44, by); c.lineTo(bx + 44, by); c.lineTo(bx + 74, by - 320); c.lineTo(bx - 74, by - 320); c.closePath(); c.fill();
-    drawGlow(c, C.azure, cx, cy, 190 * boost, 0.42 * P); drawGlow(c, C.azure, cx, cy, 70, 0.8 * P); drawGlow(c, C.ice, cx, cy, 30, P);
-    // Koule jádra z poledníků
-    const R = 27;
-    c.strokeStyle = rgba(C.ice, 0.75 * P); c.lineWidth = 1.1;
-    for (let k = 0; k < 5; k++) {
-      const a = ((t * 0.5 + k / 5) % 1) * Math.PI;
-      c.beginPath(); c.ellipse(cx, cy, Math.abs(Math.cos(a)) * R, R, 0, 0, 7); c.stroke();
-    }
-    for (const q of [-0.5, 0, 0.5]) { c.beginPath(); c.ellipse(cx, cy + q * R, Math.sqrt(1 - q * q) * R, Math.sqrt(1 - q * q) * R * 0.4, 0, 0, 7); c.stroke(); }
-    // Rotující prstence
-    for (let k = 0; k < 3; k++) {
-      const r = 1.05 + k * 0.32, z = 1.1 + k * 0.5 + Math.sin(t + k) * 0.06, a = t * (0.7 - k * 0.45) + k * 2;
-      for (let j = 0; j < 3; j++) ellipse(c, x, y, z, r, null, rgba(k === 1 ? C.phosphor : C.azure, 0.7 * P), 2.2 - k * 0.4, a + (j * Math.PI * 2) / 3, a + (j * Math.PI * 2) / 3 + 1.25);
-    }
-    // Běžící světla na plošině
-    for (let k = 0; k < 24; k++) {
-      const a = (k / 24) * Math.PI * 2, on = (k - Math.floor(t * 9)) % 8 === 0;
-      const [px, py] = iso(x + Math.cos(a) * 3.1, y + Math.sin(a) * 3.1, 0);
-      drawGlow(c, C.azure, px, py, on ? 13 : 5, (on ? 0.9 : 0.35) * P, on ? 8 : 3);
-    }
-  }
-
-  private shaftState(c: CanvasRenderingContext2D, t: number) {
+  private shaftState(c: CanvasRenderingContext2D) {
     for (const x of MAP.shafts) {
       const e = NODES[x.entry], j = NODES[x.junction];
       const own = this.owners[x.id];
       const mx = j.x + (e.x - j.x) * 0.42, my = j.y + (e.y - j.y) * 0.42;
       if (own) {
-        // Světla v šachtě naskočí v kaskádě barvou majitele
+        // Odemčená šachta: po stranách se rozběhnou světla v barvě majitele a zůstanou svítit.
         const path = [j, ...MAP.nodes.filter(n => n.shaft === x.id), NODES[x.exit]];
-        const age = this.clock - own.at;
-        c.globalCompositeOperation = 'lighter';
-        let total = 0;
-        for (let i = 0; i + 1 < path.length; i++) {
-          const a = path[i], b = path[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
-          for (let d = 0.35; d < l; d += 0.35) {
-            const on = age * 6 - (total + d);
-            if (on < 0) continue;
-            const q = d / l, dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
-            const p = 0.55 + 0.35 * Math.sin(t * 4 - (total + d) * 1.6) + Math.max(0, 1 - on) * 0.6;
-            for (const sd of [1, -1]) { const [px, py] = iso(a.x + (b.x - a.x) * q - dy * 0.36 * sd, a.y + (b.y - a.y) * q + dx * 0.36 * sd, 0.02); drawGlow(c, own.color, px, py, 9, p, 6); }
+        let left = Math.max(0, (this.clock - own.at) * 5);
+        c.lineCap = 'round';
+        for (let i = 0; i + 1 < path.length && left > 0; i++) {
+          const a = path[i], b = path[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y), q0 = 0.75 / l, q = Math.min(1 - q0, left / l), dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
+          left -= l;
+          if (q <= q0) continue;
+          for (const sd of [0.36, -0.36]) for (const [w, al] of [[9, 0.22], [2.6, 0.95]]) {
+            c.strokeStyle = rgba(own.color, al); c.lineWidth = w;
+            c.beginPath(); c.moveTo(...iso(a.x + (b.x - a.x) * q0 - dy * sd, a.y + (b.y - a.y) * q0 + dx * sd)); c.lineTo(...iso(a.x + (b.x - a.x) * q - dy * sd, a.y + (b.y - a.y) * q + dx * sd)); c.stroke();
           }
-          total += l;
         }
-        c.globalCompositeOperation = 'source-over';
+        c.lineCap = 'butt';
       } else {
         // Zámek: zavřená vrata napříč šachtou
         const dx = Math.sign(e.x - j.x) * +(Math.abs(e.x - j.x) > 0.1), dy = Math.sign(e.y - j.y) * +(Math.abs(e.y - j.y) > 0.1);
-        const hx = dy * 0.42, hy = dx * 0.42, H = 0.5;
+        const hx = dy * 0.4, hy = dx * 0.4, H = 0.34;
         const h = this.hack?.shaft === x.id ? (this.clock - this.hack.t0) / this.hack.dur : -1;
         const open = h > 0.8 ? (h - 0.8) / 0.2 : 0;
-        const col = h >= 0 ? this.hack!.color : C.dim;
+        const col = h >= 0 ? this.hack!.color : '#ffd36a';
         const top = H * (1 - open);
-        poly(c, [iso(mx - hx, my - hy), iso(mx + hx, my + hy), iso(mx + hx, my + hy, top), iso(mx - hx, my - hy, top)], 'rgba(22,36,46,.92)', rgba(col, 0.9), 1.4);
-        for (let k = 1; k < 4; k++) { const q = -1 + k * 0.5; c.strokeStyle = rgba(col, 0.35); c.beginPath(); c.moveTo(...iso(mx + hx * q, my + hy * q)); c.lineTo(...iso(mx + hx * q, my + hy * q, top)); c.stroke(); }
-        const [lx, ly] = iso(mx, my, H * 0.55);
-        if (open < 0.5) {
-          c.fillStyle = '#04080a'; c.fillRect(lx - 7, ly - 4, 14, 11);
-          c.strokeStyle = col; c.lineWidth = 1.6; c.strokeRect(lx - 7, ly - 4, 14, 11);
-          c.beginPath(); c.arc(lx, ly - 4, 4.5, Math.PI, 0); c.stroke();
-          c.fillStyle = col; c.fillRect(lx - 1, ly - 1, 2, 5);
-        }
+        poly(c, [iso(mx - hx, my - hy), iso(mx + hx, my + hy), iso(mx + hx, my + hy, top), iso(mx - hx, my - hy, top)], 'rgba(40,32,14,.95)', rgba(col, 0.85), 1.6);
+        const [lx, ly] = iso(mx, my, H * 0.6);
+        if (open < 0.5) icon(c, 'lock', lx, ly - 3, 11, col, '#1a1405');
         if (h >= 0) {
           c.strokeStyle = rgba(col, 0.25); c.lineWidth = 5; c.beginPath(); c.arc(lx, ly, 24, 0, 7); c.stroke();
           c.strokeStyle = col; c.beginPath(); c.arc(lx, ly, 24, -Math.PI / 2, -Math.PI / 2 + Math.min(1, h / 0.8) * Math.PI * 2); c.stroke();
         }
       }
     }
-
   }
 
-  /** Pole zhasnuté Správcem: tmavá deska s červeným okrajem. */
+  /** Pole zhasnuté Správcem se změní na rušení. */
   private deadPad(c: CanvasRenderingContext2D, id: string) {
-    const n = NODES[id];
-    onFloor(c, n.x, n.y, PAD_Z, () => {
-      const a = 0.43, b = 0.29;
-      c.beginPath();
-      [[-b, -a], [b, -a], [a, -b], [a, b], [b, a], [-b, a], [-a, b], [-a, -b]].forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-      c.closePath();
-      c.fillStyle = '#12090b'; c.fill();
-      c.strokeStyle = rgba(C.danger, 0.75); c.lineWidth = 0.035; c.stroke();
-      c.lineWidth = 0.05;
-      for (let i = -2; i <= 2; i++) { c.beginPath(); c.moveTo(-0.2, i * 0.09); c.lineTo(0.2 - Math.abs(i) * 0.06, i * 0.09); c.stroke(); }
-    });
+    const n = NODES[id], [x, y] = iso(n.x, n.y, PAD_Z);
+    c.globalAlpha = 0.8; c.fillStyle = '#05090c'; c.beginPath(); c.ellipse(x, y, 46, 24, 0, 0, 7); c.fill(); c.globalAlpha = 1;
+    drawPad(c, n, 'interference');
   }
 
   private marks(c: CanvasRenderingContext2D, t: number) {
-    if (this.preview) {
-      c.globalCompositeOperation = 'lighter';
-      for (const id of this.preview.nodes) { const n = NODES[id]; ellipse(c, n.x, n.y, PAD_Z, 0.16, rgba(this.preview.color, 0.6)); }
-      c.globalCompositeOperation = 'source-over';
-      for (const id of this.preview.ends) this.beacon(c, id, this.preview.color, t);
+    const p = this.preview, s = this.state;
+    if (p && s) {
+      // Cesta, kterou hráč ujde: plná čára v jeho barvě, na konci kruh.
+      const from = s.players[s.current].node, all = new Set([from, ...p.nodes, ...p.ends]), on = new Set([from, ...p.nodes]);
+      c.lineCap = 'round';
+      for (const [w, col] of [[11, 'rgba(2,8,12,.7)'], [6, p.color]] as const) {
+        c.strokeStyle = col; c.lineWidth = w;
+        for (const a of on) for (const b of NODES[a].next) if (all.has(b)) { c.beginPath(); c.moveTo(...iso(NODES[a].x, NODES[a].y, PAD_Z)); c.lineTo(...iso(NODES[b].x, NODES[b].y, PAD_Z)); c.stroke(); }
+      }
+      c.lineCap = 'butt';
+      for (const id of p.ends) this.beacon(c, id, p.color, t);
     }
     for (const g of this.targets) this.beacon(c, g.node, g.color, t);
-    if (this.hover) { const n = NODES[this.hover]; onFloor(c, n.x, n.y, PAD_Z, () => { c.strokeStyle = C.ice; c.lineWidth = 0.05; c.strokeRect(-0.5, -0.5, 1, 1); }); }
+    if (this.hover) { const n = NODES[this.hover]; ellipse(c, n.x, n.y, PAD_Z, 0.6, null, '#ffffff', 2); }
   }
+  /** Pole, kam se dá dojít: silný kruh a sloup světla. */
   private beacon(c: CanvasRenderingContext2D, id: string, color: string, t: number) {
-    const n = NODES[id], [x, y] = iso(n.x, n.y, PAD_Z), k = (t * 0.9) % 1;
-    ellipse(c, n.x, n.y, PAD_Z, 0.42 + k * 0.4, null, rgba(color, 1 - k), 2);
-    ellipse(c, n.x, n.y, PAD_Z, 0.46, null, color, 2);
-    const g = c.createLinearGradient(0, y, 0, y - 90);
-    g.addColorStop(0, rgba(color, 0.42)); g.addColorStop(1, rgba(color, 0));
-    c.fillStyle = g; c.fillRect(x - 24, y - 90, 48, 90);
+    const n = NODES[id], [x, y] = iso(n.x, n.y, PAD_Z), k = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 2.2);
+    const g = c.createLinearGradient(0, y, 0, y - 80);
+    g.addColorStop(0, rgba(color, 0.5)); g.addColorStop(1, rgba(color, 0));
+    c.fillStyle = g; c.beginPath(); c.moveTo(x - 40, y); c.ellipse(x, y, 40, 20, 0, Math.PI, 0, true); c.lineTo(x + 34, y - 80); c.lineTo(x - 34, y - 80); c.closePath(); c.fill();
+    ellipse(c, n.x, n.y, PAD_Z, 0.64, null, 'rgba(2,8,12,.8)', 7);
+    ellipse(c, n.x, n.y, PAD_Z, 0.64, null, color, 3.5);
+    ellipse(c, n.x, n.y, PAD_Z, 0.72 + 0.06 * k, null, rgba(color, 0.5 - 0.3 * k), 2);
   }
 
-  private holo(c: CanvasRenderingContext2D, id: string, type: string, t: number) {
-    if (this.power < 0.5) return;
-    const n = NODES[id], bob = Math.sin(t * 1.6 + n.x * 2 + n.y) * 2.5;
-    const [x, y0] = iso(n.x, n.y, 0.62);
-    const y = y0 + bob;
-    const data = KINDS[kindOfZone(n.zone)].color;
-    const col = TYPE_COLOR[type as keyof typeof TYPE_COLOR];
-    const busy = this.drones.some(d => Math.hypot(d.x - n.x, d.y - n.y) < 0.55);
-    c.save();
-    c.globalAlpha = busy ? 0.15 : 0.95;
-    c.translate(x, y); c.scale(1.22, 1.22);
-    switch (type) {
-      case 'fragment': {
-        const a = t * 1.4 + n.x, w = 8;
-        const xs = [0, 1, 2, 3].map(k => Math.cos(a + (k * Math.PI) / 2) * w), ys = [0, 1, 2, 3].map(k => Math.sin(a + (k * Math.PI) / 2) * w * 0.4);
-        for (let k = 0; k < 4; k++) {
-          const m = (k + 1) % 4, front = ys[k] + ys[m] > 0;
-          if (!front) continue;
-          const sh = 0.45 + 0.4 * ((xs[k] + xs[m]) / (2 * w) + 0.5);
-          poly(c, [[xs[k], ys[k]], [xs[m], ys[m]], [0, -14]], rgba(data, sh), '#ffffff', 0.8);
-          poly(c, [[xs[k], ys[k]], [xs[m], ys[m]], [0, 14]], rgba(data, sh * 0.6), data, 0.8);
-        }
-        break;
-      }
-      case 'power':
-        c.fillStyle = col; c.scale(0.95 + 0.06 * Math.sin(t * 3 + n.y), 1);
-        c.beginPath(); c.moveTo(2, -12); c.lineTo(-6, 2); c.lineTo(-1, 2); c.lineTo(-3, 12); c.lineTo(6, -3); c.lineTo(1, -3); c.lineTo(4, -12); c.closePath(); c.fill();
-        break;
-      case 'terminal': {
-        c.strokeStyle = rgba(col, 0.9); c.fillStyle = 'rgba(4,26,36,.82)'; c.lineWidth = 1;
-        c.beginPath(); c.rect(-12, -10, 24, 17); c.fill(); c.stroke();
-        c.fillStyle = col;
-        for (let k = 0; k < 3; k++) c.fillRect(-9, -7 + k * 4, 5 + ((Math.floor(t * 1.5) + k * 3 + Math.round(n.x)) % 4) * 3.5, 1.5);
-        if (Math.sin(t * 5) > 0) c.fillRect(-9, 4.5, 4, 1.5);
-        break;
-      }
-      case 'dock':
-        c.strokeStyle = col; c.lineWidth = 2; c.rotate(t * 0.5);
-        c.beginPath(); c.arc(0, 0, 6, 0, 7); c.stroke();
-        for (let k = 0; k < 6; k++) { c.rotate(Math.PI / 3); c.beginPath(); c.moveTo(6.5, 0); c.lineTo(10, 0); c.stroke(); }
-        break;
-      case 'interference': {
-        const q = this.reduced ? 1 : Math.floor(t * 9);
-        c.fillStyle = col;
-        for (let k = 0; k < 6; k++) { const r = Math.abs(Math.sin(q * 12.9 + k * 78.2 + n.x * 3)); c.globalAlpha = (busy ? 0.15 : 0.9) * (0.35 + r * 0.6); c.fillRect(-9 + r * 7, -11 + k * 4, 6 + r * 9, 2); }
-        break;
-      }
-    }
-    c.restore();
-  }
-
-  private drone(c: CanvasRenderingContext2D, d: Drone, i: number, t: number, s: GameState) {
+  private drone(c: CanvasRenderingContext2D, d: Drone, i: number, s: GameState) {
     const col = PLAYER_COLORS[i], sides = PLAYER_SIDES[i], active = s.current === i && s.phase !== 'over';
     const p = s.players[i];
     // stopa
@@ -707,50 +638,49 @@ export class Board {
     });
     c.globalAlpha = 1;
     c.globalCompositeOperation = 'source-over';
-    const hov = 0.34 + d.z + (this.reduced ? 0 : Math.sin(t * 2.2 + i * 1.7) * 0.035);
-    ellipse(c, d.x, d.y, PAD_Z, 0.3 - d.z * 0.1, 'rgba(0,0,0,.55)');
-    if (active) { ellipse(c, d.x, d.y, PAD_Z, 0.44 + 0.04 * Math.sin(t * 4), null, col, 2); }
+    const K = active ? 1.5 : 1.1, hov = 0.26 + d.z;
+    // Podstavec v barvě hráče; kdo je na tahu, má navíc jasný kruh.
+    ellipse(c, d.x, d.y, PAD_Z, 0.4 * K, 'rgba(2,8,12,.78)', rgba(col, 0.9), 2);
+    if (active) { ellipse(c, d.x, d.y, PAD_Z, 0.66, null, col, 4); ellipse(c, d.x, d.y, PAD_Z, 0.74, null, 'rgba(255,255,255,.85)', 1.2); }
     // tryska
     c.globalCompositeOperation = 'lighter';
     const [jx, jy] = iso(d.x, d.y, hov - 0.1);
-    drawGlow(c, col, jx, jy + 6, 16, 0.7, 12);
+    drawGlow(c, col, jx, jy + 6, 18 * K, 0.7, 11 * K);
     c.globalCompositeOperation = 'source-over';
-    const R = 0.34, yaw = 0.5 + (this.reduced ? 0 : t * 0.35);
+    const R = 0.34 * K, yaw = 0.5;
     const ring = (z: number, r: number): Pt[] => Array.from({ length: sides }, (_, k) => { const a = yaw + (k / sides) * Math.PI * 2; return iso(d.x + Math.cos(a) * r, d.y + Math.sin(a) * r, z); });
-    const b = ring(hov, R * 0.78), m = ring(hov + 0.17, R), tp = ring(hov + 0.32, R * 0.7);
+    const b = ring(hov, R * 0.78), m = ring(hov + 0.19 * K, R), tp = ring(hov + 0.36 * K, R * 0.68);
     const band = (lo: Pt[], hi: Pt[], base: number) => {
       const order = lo.map((_, k) => k).sort((a, q) => lo[a][1] + lo[(a + 1) % sides][1] - (lo[q][1] + lo[(q + 1) % sides][1]));
       for (const k of order) {
         const n = (k + 1) % sides, sh = (hi[k][0] + hi[n][0]) / 2 - iso(d.x, d.y)[0];
-        const l = base - sh * 0.7;
-        poly(c, [lo[k], lo[n], hi[n], hi[k]], `rgb(${l * 0.75},${l * 0.92},${l})`, rgba(col, 0.35), 0.7);
+        poly(c, [lo[k], lo[n], hi[n], hi[k]], mix('#0a1218', col, Math.max(0.12, Math.min(0.85, base - sh * 0.011))), rgba('#0a1218', 0.5), 0.8);
       }
     };
-    band(b, m, 44);
-    c.beginPath(); m.forEach(([x, y], k) => (k ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.strokeStyle = col; c.lineWidth = 2.2; c.stroke();
-    band(m, tp, 78);
-    poly(c, tp, rgba(col, 0.88), '#fff', 0.7);
+    band(b, m, 0.34);
+    c.beginPath(); m.forEach(([x, y], k) => (k ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.strokeStyle = '#fff'; c.lineWidth = active ? 2 : 1.2; c.stroke();
+    band(m, tp, 0.62);
+    poly(c, tp, col, '#fff', 1);
     // kupole a oko
-    const [ex, ey] = iso(d.x, d.y, hov + 0.36);
-    c.fillStyle = '#071016'; c.beginPath(); c.ellipse(ex, ey, 8, 6, 0, 0, 7); c.fill();
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(ex + Math.sin(t * 0.7 + i) * 1.6, ey + 0.6, 2.6, 0, 7); c.fill();
-    if (p?.modules.includes('shield')) { c.strokeStyle = rgba(C.azure, 0.55 + 0.2 * Math.sin(t * 3)); c.lineWidth = 1.4; c.beginPath(); c.ellipse(ex, ey + 5, 29, 25, 0, 0, 7); c.stroke(); }
-    if (p?.modules.includes('servo')) { const [sx, sy] = iso(d.x, d.y, hov); c.strokeStyle = rgba('#4fe0d0', 0.9); c.lineWidth = 1.6; for (const q of [-1, 1]) { c.beginPath(); c.moveTo(sx + q * 15, sy + 2); c.lineTo(sx + q * 21, sy + 8); c.stroke(); } }
-    if (p?.modules.includes('converter')) { c.fillStyle = C.phosphor; c.beginPath(); c.arc(ex, ey - 9, 2.6, 0, 7); c.fill(); }
-    // Náklad obíhá kolem dronu, aby bylo vidět, kdo co veze.
-    if (p) { const bag = KINDS.flatMap((q, j) => Array.from({ length: Math.min(4, p.cargo[j]) }, () => q.color)); bag.forEach((q, j) => { const a = t * 1.2 + (j / bag.length) * Math.PI * 2, gx = ex + Math.cos(a) * 25, gy = ey + 6 + Math.sin(a) * 11; poly(c, [[gx, gy - 6], [gx + 4, gy], [gx, gy + 6], [gx - 4, gy]], q, '#fff', 0.6); }); }
-    if (p?.stalled) { c.fillStyle = C.danger; c.font = '700 15px "IBM Plex Mono", monospace'; c.textAlign = 'center'; c.fillText('!', ex, ey - 12); }
-    if (active && !this.reduced) { const ay = ey - 20 - Math.abs(Math.sin(t * 3)) * 5; poly(c, [[ex - 5, ay - 7], [ex + 5, ay - 7], [ex, ay]], col); }
+    const [ex, ey] = iso(d.x, d.y, hov + 0.39 * K);
+    c.fillStyle = '#071016'; c.beginPath(); c.ellipse(ex, ey, 8 * K, 6 * K, 0, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(ex, ey + 0.6, 2.7 * K, 0, 7); c.fill();
+    if (p?.modules.includes('shield')) { c.strokeStyle = rgba(C.azure, 0.75); c.lineWidth = 1.6; c.beginPath(); c.ellipse(ex, ey + 6 * K, 29 * K, 24 * K, 0, 0, 7); c.stroke(); }
+    if (p?.modules.includes('servo')) { const [sx, sy] = iso(d.x, d.y, hov); c.strokeStyle = rgba('#4fe0d0', 0.9); c.lineWidth = 1.8; for (const q of [-1, 1]) { c.beginPath(); c.moveTo(sx + q * 15 * K, sy + 2); c.lineTo(sx + q * 21 * K, sy + 8 * K); c.stroke(); } }
+    if (p?.modules.includes('converter')) { c.fillStyle = C.phosphor; c.beginPath(); c.arc(ex, ey - 9 * K, 2.8 * K, 0, 7); c.fill(); }
+    // Náklad v řadě pod figurkou, aby bylo vidět, kdo co veze.
+    if (p) { const bag = KINDS.flatMap((q, j) => Array.from({ length: Math.min(4, p.cargo[j]) }, () => q.color)), [gx, gy] = iso(d.x, d.y, PAD_Z); bag.forEach((q, j) => icon(c, 'gem', gx + (j - (bag.length - 1) / 2) * 13, gy + 20 * K, 9, q)); }
+    if (p?.stalled) icon(c, 'warn', ex + 19 * K, ey - 4, 8, C.danger, '#ffffff');
   }
 
   /** Zásilka: bedna se světelným sloupem, která se snese shora. */
-  private crate(c: CanvasRenderingContext2D, x: number, y: number, k: number, t: number) {
-    const z = PAD_Z + 0.12 + (1 - ease(k)) * 5 + Math.sin(t * 2 + x) * 0.04, r = 0.2;
+  private crate(c: CanvasRenderingContext2D, x: number, y: number, k: number) {
+    const z = PAD_Z + 0.12 + (1 - ease(k)) * 5, r = 0.23;
     const [bx, by] = iso(x, y, PAD_Z), col = '#ffd36a';
-    const g = c.createLinearGradient(0, by, 0, by - 150);
-    g.addColorStop(0, rgba(col, 0.4)); g.addColorStop(1, rgba(col, 0));
-    c.fillStyle = g; c.fillRect(bx - 15, by - 150, 30, 150);
-    ellipse(c, x, y, PAD_Z, 0.36 + 0.05 * Math.sin(t * 3), null, col, 2);
+    const g = c.createLinearGradient(0, by, 0, by - 70);
+    g.addColorStop(0, rgba(col, 0.35)); g.addColorStop(1, rgba(col, 0));
+    c.fillStyle = g; c.fillRect(bx - 17, by - 70, 34, 70);
+    ellipse(c, x, y, PAD_Z, 0.44, 'rgba(2,8,12,.6)', col, 2);
     const q = (a: number, b: number, h: number) => iso(x + a * r, y + b * r, z + h);
     poly(c, [q(-1, 1, 0), q(1, 1, 0), q(1, 1, 0.34), q(-1, 1, 0.34)], '#b9842c', '#ffe9b0', 0.8);
     poly(c, [q(1, -1, 0), q(1, 1, 0), q(1, 1, 0.34), q(1, -1, 0.34)], '#8a5f1b', '#ffe9b0', 0.8);
@@ -774,40 +704,123 @@ export class Board {
       for (let i = 0; i < 22; i++) { const k = m.t * 1.5 - i * 0.03; if (k > 0 && k < 1) drawGlow(c, C.azure, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k - Math.sin(k * Math.PI) * 110, 10, 0.9, 6); }
     }
   }
-  /** Cedule sektorů: jaká data tu leží. */
-  private zoneSigns(c: CanvasRenderingContext2D) {
-    this.placeSigns(c);
-    const k = Math.max(0.9, Math.min(1.7, 1 / this.cam.k));
-    c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `600 ${13 * k}px "IBM Plex Mono", monospace`;
-    [[5.6, 14.2, -0.5], [16.6, 0.2, -0.6], [23.6, 6, -0.4]].forEach(([x, y, z], i) => {
-      const [px, py] = iso(x, y, z), q = KINDS[i], text = `${q.zone}: ${q.plural}`, w = c.measureText(text).width + 34 * k, h = 24 * k;
-      c.fillStyle = 'rgba(2,8,12,.86)'; c.fillRect(px - w / 2, py - h / 2, w, h);
-      c.fillStyle = q.color; c.fillRect(px - w / 2, py + h / 2 - 2, w, 2);
-      const gx = px - w / 2 + 13 * k;
-      poly(c, [[gx, py - 7 * k], [gx + 5 * k, py], [gx, py + 7 * k], [gx - 5 * k, py]], q.color);
-      c.fillStyle = '#eaf8ff'; c.fillText(text, gx + 11 * k, py);
+  // ---- popisky ----
+  /** Panely rozhraní nad plánem; stačí je občas změřit. */
+  private measure(now: number) {
+    if (now - this.uiAt < 400) return;
+    this.uiAt = now;
+    const o = this.cv.getBoundingClientRect(), root = this.cv.parentElement;
+    this.ui = [...(root?.querySelectorAll<HTMLElement>('.console, .operators, .goals, .shiftbar, .topbar, .log') ?? [])].map(el => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left - o.left), y: Math.round(r.top - o.top), w: Math.round(r.width), h: Math.round(r.height) };
     });
   }
+  private typeOf(id: string): FieldType { return this.dark.has(id) ? 'interference' : NODES[id].type; }
+  /** Rozmístí popisky. Počítá se jen tehdy, když se něco změnilo. */
+  private arrange(s: GameState) {
+    this.measure(performance.now());
+    const { x: cx, y: cy, k } = this.cam, me = s.players[s.current].node;
+    const sign = JSON.stringify([cx.toFixed(1), cy.toFixed(1), k.toFixed(4), this.w, this.h, s.current, s.players.map(p => p.node), Object.keys(this.owners), [...this.dark], [...this.crates.keys()], this.preview?.ends, this.ui, this.anchorBoxes]);
+    if (sign === this.laid) return;
+    this.laid = sign;
+    const size = Math.round(Math.max(11, Math.min(14, (11.5 * k) / 0.84)) * 2) / 2;
 
-  /** Kam dojít a kde ležet data: to nejdůležitější musí být na plánu napsané. */
-  private placeSigns(c: CanvasRenderingContext2D) {
-    const k = Math.max(0.9, Math.min(1.7, 1 / this.cam.k));
-    const sign = (x: number, y: number, z: number, text: string, col: string, size: number) => {
-      const [px, py] = iso(x, y, z);
-      c.font = `600 ${size * k}px "IBM Plex Mono", monospace`;
-      const w = c.measureText(text).width + 14 * k, h = size * 1.6 * k;
-      c.fillStyle = 'rgba(2,8,12,.86)'; c.fillRect(px - w / 2, py - h / 2, w, h);
-      c.strokeStyle = col; c.lineWidth = 1.4; c.strokeRect(px - w / 2, py - h / 2, w, h);
-      c.fillStyle = col; c.fillText(text, px, py);
+    // Figurky a pole: figurky se zakrýt nesmí, pole jen v nouzi.
+    const here = new Set(s.players.map(p => p.node)), blocks: Box[] = [...this.ui, ...this.anchorBoxes];
+    for (const id of here) {
+      const [x, y] = this.screen(id, PAD_Z), g = k * (id === me ? 1.35 : 1), wide = id === MAP.start ? 1.5 : 1;
+      blocks.push({ x: x - 30 * g * wide, y: y - 46 * g, w: 60 * g * wide, h: 62 * g });
+    }
+    { // jmenovka hráče na tahu
+      const [x, y] = iso(...this.spot(s, s.current), 1.22), w = this.labels.name(s.players[s.current].name, PLAYER_COLORS[s.current], true).w;
+      blocks.push({ x: x * k + cx - w / 2, y: y * k + cy - 32, w, h: 32 });
+    }
+    const soft = MAP.nodes.filter(n => n.type !== 'corridor').flatMap(n => { const [x, y] = this.screen(n.id, PAD_Z); const b = { x: x - 17 * k, y: y - 34 * k, w: 34 * k, h: 48 * k }; return n.type === 'fragment' ? [b, b, b] : [b]; });
+
+    const wants: Want[] = [];
+    if (this.small) wants.push(this.wantZone(NODES[me].zone));
+    if (k >= 0.4) {
+      const sprite = this.labels.core(Math.max(0.8, Math.min(1.5, Math.round((k / 0.84) * 10) / 10))), [x, y] = iso(CORE.x, CORE.y, ORB);
+      wants.push({ key: 'core', sprite, x: x * k + cx, y: y * k + cy, spots: [[0, -30 * k - sprite.h / 2]] });
+    }
+    for (const id of this.preview?.ends ?? []) wants.push(this.wantEnd(id, size + 1));
+    if (k >= 0.5 && !this.anchors.length && !this.preview && s.players[s.current].control === 'human') wants.push(...this.wantRoutes(me, size));
+    if (k >= 0.55) wants.push(...this.wantCaptions(me, here, size));
+    this.labels.layout(wants, blocks, soft, { x: 4, y: 4, w: this.w - 8, h: this.h - 8 });
+  }
+  /** Na malé obrazovce není vidět celá stanice, proto se napíše, kde hráč právě je. */
+  private wantZone(z: number): Want {
+    const q = z >= 1 && z <= 3 ? KINDS[z - 1] : null;
+    const sprite = q ? this.labels.pill(`${z} ${q.zone}: ${q.plural}`, q.color, 12.5, 'gem') : this.labels.pill(z === 0 ? 'Start' : 'Předsíň Jádra', C.azure, 12.5);
+    return { key: `zone${z}`, sprite, x: this.insets.l + 8, y: this.insets.t + 6, spots: [[sprite.w / 2, sprite.h / 2]] };
+  }
+  /** Na jakém poli hráč skončí s vybranou kostkou. */
+  private wantEnd(id: string, size: number): Want {
+    const type = this.typeOf(id), k = this.cam.k, [x, y] = this.screen(id, PAD_Z);
+    const sprite = this.labels.pill(CAPTION[type] ?? (type === 'core' ? 'Jádro' : type === 'junction' ? 'Rozcestí' : 'Chodba'), colorOf(NODES[id], type), size);
+    return { key: `end${id}`, sprite, x, y, spots: [[0, 26 * k + sprite.h / 2], [sprite.w / 2 + 42 * k, 0], [-sprite.w / 2 - 42 * k, 0], [0, -46 * k - sprite.h / 2]] };
+  }
+  /** Názvy tras u rozcestí, ke kterému hráč na tahu přijde; při rozhodování je nahradí tlačítka. */
+  private wantRoutes(me: string, size: number): Want[] {
+    let at = me;
+    if (NODES[me].route) return [];
+    for (let i = 0; i < 12 && NODES[at].type !== 'junction' && NODES[at].next.length; i++) at = NODES[at].next[0];
+    const j = NODES[at], k = this.cam.k;
+    if (j.type !== 'junction') return [];
+    return [...j.next].sort((a, b) => +!!NODES[b].shaft - +!!NODES[a].shaft).map(id => { // šachta první: má jisté místo uvnitř
+      const n = NODES[id], shaft = n.route === 'shaft', archive = n.route === 'archive', l = Math.hypot(n.x - j.x, n.y - j.y);
+      const leader = shaft ? '#ffd36a' : archive ? KINDS[kindOfZone(n.zone)].color : C.phosphor;
+      const sprite = this.labels.pill(shaft ? 'Šachta: zkratka' : archive ? 'Archiv: data' : 'Chodba: energie', leader, size, shaft ? (this.owners[SHAFT_AT[at].id] ? 'open' : 'lock') : archive ? 'gem' : 'bolt');
+      const f = shaft ? 2.9 / l : 0.7, [x, y] = iso(j.x + (n.x - j.x) * f, j.y + (n.y - j.y) * f), w = sprite.w / 2, h = sprite.h / 2;
+      const spots: Pt[] = shaft ? [[0, 0]] : []; // šachta je prázdná, popisek se vejde přímo do ní
+      for (const q of [26, 56, 90]) spots.push([0, -h - q * k], [0, h + q * k], [w + q * k, -h - 12 * k], [-w - q * k, -h - 12 * k], [w + q * k, h + 16 * k], [-w - q * k, h + 16 * k], [w, -h - q * k], [-w, -h - q * k], [w, h + q * k], [-w, h + q * k]);
+      return { key: `way${id}`, sprite, x: x * k + this.cam.x, y: y * k + this.cam.y, leader, spots };
+    });
+  }
+  /** Popisky polí: data a doky vždy, ostatní jen kousek před figurkou nebo při velkém přiblížení. */
+  private wantCaptions(me: string, here: Set<string>, size: number): Want[] {
+    const k = this.cam.k, near = new Set<string>();
+    let edge = [me];
+    for (let i = 0; i < 4; i++) {
+      edge = edge.flatMap(id => NODES[id].next.filter(t => NODES[id].shaft || !NODES[t].shaft || this.owners[NODES[t].shaft!]));
+      edge.forEach(id => near.add(id));
+    }
+    const rank = (id: string) => { const type = this.typeOf(id); return type === 'fragment' ? 0 : type === 'dock' ? 1 : near.has(id) ? 2 : k >= 1.35 ? 3 : 9; };
+    const want = (key: string, id: string, text: string, col: string, px: number): Want => {
+      const sprite = this.labels.caption(text, col, px), [x, y] = this.screen(id, PAD_Z);
+      return { key, sprite, x, y, spots: [[0, 22 * k + sprite.h / 2], [sprite.w / 2 + 34 * k, 10 * k], [-sprite.w / 2 - 34 * k, 10 * k]] };
     };
-    c.textAlign = 'center'; c.textBaseline = 'middle';
-    for (const n of MAP.nodes) if (n.type === 'fragment' && !this.dark.has(n.id)) sign(n.x + 0.42, n.y + 0.42, 0, 'DATA', KINDS[kindOfZone(n.zone)].color, 10);
-    sign(CORE.x, CORE.y, 3, 'JÁDRO: sem nes data', C.azure, 15);
-    sign(NODES[MAP.start].x + 0.6, NODES[MAP.start].y + 0.6, -0.2, 'START', C.ice, 13);
+    const free = (id: string) => !here.has(id) && !this.preview?.ends.includes(id);
+    return [
+      ...MAP.nodes.map(n => n.id).filter(id => CAPTION[this.typeOf(id)] && free(id) && rank(id) < 9 && !this.crates.has(id)).sort((a, b) => rank(a) - rank(b)).map(id => {
+        const type = this.typeOf(id);
+        return want(`cap${id}`, id, CAPTION[type]!, mix(colorOf(NODES[id], type), '#ffffff', type === 'interference' ? 0.35 : 0.2), type === 'fragment' ? size + 0.5 : size - 0.5);
+      }),
+      ...[...this.crates.keys()].filter(free).map(id => want(`box${id}`, id, 'Zásilka', '#ffd36a', size - 0.5)),
+    ];
+  }
+  /** Jmenovky jedou s figurkami: hráč na tahu vždy, ostatní jen když je kam. */
+  private names(c: CanvasRenderingContext2D, s: GameState) {
+    const k = this.cam.k;
+    if (s.phase === 'over' || k < 0.4) return;
+    const taken: Box[] = [...this.anchorBoxes], order = s.players.map(p => p.id).sort((a, b) => +(b === s.current) - +(a === s.current));
+    const at = (i: number, z: number): Pt => { const [x, y] = iso(this.drones[i].x, this.drones[i].y, z + this.drones[i].z); return [x * k + this.cam.x, y * k + this.cam.y]; };
+    const clash = (b: Box) => taken.some(t => b.x < t.x + t.w && t.x < b.x + b.w && b.y < t.y + t.h && t.y < b.y + b.h);
+    for (const i of order) { const [x, y] = at(i, 0.5), r = (i === s.current ? 30 : 22) * k; taken.push({ x: x - r, y: y - r * 0.8, w: r * 2, h: r * 1.6 }); }
+    for (const i of order) {
+      const on = i === s.current, sp = this.labels.name(s.players[i].name, PLAYER_COLORS[i], on), [tx, ty] = at(i, on ? 1.22 : 0.95), [bx, by] = at(i, 0);
+      const spots: Pt[] = on ? [[tx, ty - sp.h / 2]] : [[tx, ty - sp.h / 2], [bx, by + 24 * k + sp.h / 2], [bx + 34 * k + sp.w / 2, by - 10 * k], [bx - 34 * k - sp.w / 2, by - 10 * k], [tx, ty - sp.h * 1.8]];
+      for (const [x, y] of spots) {
+        const b = { x: Math.round(x - sp.w / 2), y: Math.round(y - sp.h / 2), w: sp.w, h: sp.h };
+        if (on ? this.anchorBoxes.some(t => b.x < t.x + t.w && t.x < b.x + b.w && b.y < t.y + t.h && t.y < b.y + b.h) : clash(b)) continue;
+        taken.push(b); c.drawImage(sp.cv, b.x, b.y, sp.w, sp.h);
+        break;
+      }
+    }
   }
 
   private overseer(c: CanvasRenderingContext2D, e: { x: number; y: number }, t: number) {
-    const [x, y] = iso(e.x, e.y, 0.75 + Math.sin(t * 1.1) * 0.06);
+    const [x, y] = iso(e.x, e.y, 0.75 + (this.reduced ? 0 : Math.sin(t * 1.1) * 0.04));
     ellipse(c, e.x, e.y, PAD_Z, 0.3, 'rgba(0,0,0,.7)');
     c.globalCompositeOperation = 'lighter'; drawGlow(c, C.danger, x, y, 70, 0.4); c.globalCompositeOperation = 'source-over';
     poly(c, [[x, y - 34], [x + 13, y], [x, y + 22], [x - 13, y]], '#05070a', rgba(C.danger, 0.7), 1.4);
@@ -830,21 +843,6 @@ export class Board {
       c.fillText(f.text, f.x + 1, y + 0.5);
     }
     c.globalAlpha = 1;
-  }
-
-  private atmosphere(c: CanvasRenderingContext2D, t: number) {
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    if (!this.reduced) {
-      c.globalCompositeOperation = 'lighter';
-      for (const m of this.motes) {
-        const x = ((m.x + t * 0.004 * m.s + Math.sin(t * 0.3 + m.p) * 0.01) % 1) * this.w, y = ((m.y + t * 0.006 * m.s) % 1) * this.h;
-        drawGlow(c, '#bfe9ff', x, y, m.s * 2.4, 0.16 + 0.1 * Math.sin(t + m.p));
-      }
-      c.globalCompositeOperation = 'source-over';
-    }
-    const v = c.createRadialGradient(this.w / 2, this.h / 2, Math.min(this.w, this.h) * 0.45, this.w / 2, this.h / 2, Math.hypot(this.w, this.h) * 0.56);
-    v.addColorStop(0, 'rgba(0,2,4,0)'); v.addColorStop(1, 'rgba(0,2,4,.8)');
-    c.fillStyle = v; c.fillRect(0, 0, this.w, this.h);
   }
 
   /** Krátké rozpadnutí obrazu: posunuté pruhy, bez záblesků. */

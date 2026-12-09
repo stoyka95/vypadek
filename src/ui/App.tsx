@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board } from '../board/board';
 import { PLAYER_COLORS } from '../board/iso';
-import { branches, hackCost } from '../engine/engine';
+import { TYPE_COLOR } from '../board/station';
+import { branches, fieldType, hackCost, load, RULES } from '../engine/engine';
 import { NODES, SHAFT_AT, SHAFTS } from '../engine/map';
 import type { GameState } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { Console } from './Console';
 import { Icon, IconButton } from './Icon';
+import { Legend } from './Legend';
 import { Banner, LogPanel, Operators, PauseVeil, TerminalDialog } from './Hud';
 import { GuideDialog } from './Guide';
 import { RulesDialog, SettingsDialog } from './Dialogs';
 import { Ceremony, EndScreen, Goals, ShiftBar, Toast } from './Score';
 import { Setup } from './Setup';
-import { fieldAt } from './text';
+import { fieldAt, focus, kindAt } from './text';
 
 export interface Choice { node: string; label: string; shaft?: string; hack?: boolean; disabled?: string }
 /** Větve nabízené na rozcestí, i s důvodem, proč některá nejde. */
@@ -20,11 +22,11 @@ export function branchChoices(s: GameState): Choice[] {
   const p = s.players[s.current], open = branches(s);
   return NODES[p.node].next.map(node => {
     const n = NODES[node];
-    if (n.route !== 'shaft') return { node, label: n.route === 'main' ? 'Hlavní chodba: energie' : 'Archiv: data' };
+    if (n.route !== 'shaft') return { node, label: n.route === 'main' ? 'Chodba' : 'Archiv: data' };
     const x = SHAFTS[n.shaft!], owner = s.owners[x.id];
-    if (owner === undefined) return { node, shaft: x.id, hack: true, label: `${x.name}: hack za ${hackCost(s, x.id)}`, disabled: p.energy < hackCost(s, x.id) ? `Chybí ${hackCost(s, x.id) - p.energy} energie` : undefined };
-    if (owner === p.id) return { node, shaft: x.id, label: `${x.name}: průchod zdarma` };
-    return { node, shaft: x.id, label: `${x.name}: mýtné 1`, disabled: open.includes(node) ? undefined : 'Nemáš na mýtné' };
+    if (owner === undefined) return { node, shaft: x.id, hack: true, label: `Šachta (${hackCost(s, x.id)} energie)`, disabled: p.energy < hackCost(s, x.id) ? `Chybí ${hackCost(s, x.id) - p.energy} energie` : undefined };
+    if (owner === p.id) return { node, shaft: x.id, label: 'Šachta (zdarma)' };
+    return { node, shaft: x.id, label: `Šachta (mýtné ${RULES.toll})`, disabled: open.includes(node) ? undefined : 'Nemáš na mýtné' };
   });
 }
 export function choose(c: Choice) {
@@ -40,10 +42,15 @@ export function App() {
   const [board, setBoard] = useState<Board | null>(null);
   const [tip, setTip] = useState<{ node: string; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<'rules' | 'settings' | 'guide' | null>(null);
+  /** Vysouvací panel: vysvětlivky, nebo na malé obrazovce úkoly a záznam. */
+  const [sheet, setSheet] = useState<'legend' | 'goals' | null>(null);
+  const pausedByDialog = useRef(false);
   const [size, setSize] = useState({ w: 1280, h: 800 });
   const [consoleH, setConsoleH] = useState(0);
   const s = g.view;
-  const small = size.w < 820;
+  const small = size.w < 820, side = size.w >= 1280 ? 312 : 252;
+  /** Na záznam je u plánu místo jen na větší obrazovce, jinak se otevírá tlačítkem. */
+  const roomy = size.w >= 1180 && size.h >= 780;
 
   useEffect(() => {
     const b = new Board(cv.current!);
@@ -58,8 +65,8 @@ export function App() {
   useEffect(() => {
     if (!board) return;
     board.attract = !s;
-    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 150, b: consoleH } : size.w > 1180 ? { l: 84, r: 66, t: 88, b: 0 } : { l: 60, r: 26, t: 96, b: 8 });
-  }, [board, s, small, consoleH, size.w]);
+    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 176, b: consoleH } : { l: 20, r: side + 36, t: 76, b: consoleH + 18 });
+  }, [board, s, small, side, consoleH]);
 
   // Cíle na rozcestí jsou vidět i klikatelné přímo na plánu.
   const picking = g.canAct && s?.phase === 'branch';
@@ -70,7 +77,6 @@ export function App() {
     board.onPick = node => { const c = choices.find(x => x.node === node); if (c) choose(c); };
     const els = [...(tags.current?.querySelectorAll<HTMLElement>('[data-node]') ?? [])];
     board.setAnchors(els.map(el => ({ node: el.dataset.node!, el })));
-    if (!picking) board.preview = null;
   });
 
   useEffect(() => {
@@ -90,17 +96,27 @@ export function App() {
   }, [dialog]);
 
   useEffect(() => { document.documentElement.classList.toggle('reduced', g.settings.reduced); }, [g.settings.reduced]);
-  const openDialog = useCallback((d: 'rules' | 'settings') => { if (game.view && !game.paused) game.togglePause(); setDialog(d); }, []);
+  // Bublina u pole patří ke stavu, ve kterém vznikla; s dalším děním zmizí.
+  useEffect(() => { setTip(null); }, [s]);
+  // Okno hru pozastaví a po zavření zase pustí, pokud ji nepozastavil už hráč.
+  const openDialog = useCallback((d: 'rules' | 'settings') => {
+    if (game.view && game.view.phase !== 'over' && !game.paused) { pausedByDialog.current = true; game.togglePause(); }
+    setDialog(d);
+  }, []);
+  const closeDialog = useCallback(() => {
+    setDialog(null);
+    if (pausedByDialog.current && game.paused) game.togglePause();
+    pausedByDialog.current = false;
+  }, []);
 
   return (
-    <div className="app" ref={wrap}>
+    <div className={`app${s ? ' playing' : ''}`} ref={wrap} style={{ ['--dock' as string]: `${consoleH}px` }}>
       <canvas ref={cv} className="board" data-testid="board" aria-label="Plán stanice" role="img" />
-      <div className="scan" aria-hidden="true" />
       {!s && <Setup onGuide={() => setDialog('guide')} onRules={() => setDialog('rules')} onSettings={() => setDialog('settings')} />}
       {s && (
         <>
           <header className="topbar">
-            <div className="brand"><span className="brand-name">VÝPADEK</span><span className="round" data-testid="round">kolo {s.round}</span></div>
+            <div className="brand"><span className="brand-name">VÝPADEK</span></div>
             <div className="tools" role="toolbar" aria-label="Ovládání hry">
               <IconButton icon="undo" label="Zpět o krok (Z)" id="undo" disabled={!g.canUndo} onClick={() => g.undo()} />
               <IconButton icon="redo" label="Znovu (Y)" id="redo" disabled={!g.canRedo} onClick={() => g.redo()} />
@@ -116,15 +132,20 @@ export function App() {
               <IconButton icon="gear" label="Nastavení" id="settings" onClick={() => openDialog('settings')} />
             </div>
           </header>
-          <Operators s={s} />
           <ShiftBar s={s} />
-          {!small && <Goals s={s} />}
-          {!small && <LogPanel />}
+          <div className="side"><Operators s={s} />{!small && <Goals s={s} />}</div>
+          {roomy && <LogPanel live />}
+          <div className="helpers">
+            <button className={`helper${sheet === 'legend' ? ' on' : ''}`} data-testid="legend-toggle" aria-expanded={sheet === 'legend'} onClick={() => setSheet(sheet === 'legend' ? null : 'legend')}><Icon name="list" />Co je co</button>
+            {!roomy && <button className={`helper${sheet === 'goals' ? ' on' : ''}`} data-testid="goals-toggle" aria-expanded={sheet === 'goals'} onClick={() => setSheet(sheet === 'goals' ? null : 'goals')}><Icon name="goal" />{small ? 'Úkoly a záznam' : 'Co se stalo'}</button>}
+          </div>
+          {sheet === 'legend' && <Legend onClose={() => setSheet(null)} />}
+          {!roomy && sheet === 'goals' && <div className="drawer panel"><header><IconButton icon="close" label="Zavřít" id="drawer-close" onClick={() => setSheet(null)} /></header>{small && <Goals s={s} />}<LogPanel /></div>}
           {!(s.phase === 'over' && !g.busy) && <Console board={board} onHeight={setConsoleH} />}
           <div ref={tags} className="tags">
             {choices.map(c => (
               <button key={c.node} data-node={c.node} className={`tag${c.disabled ? ' off' : ''}`} disabled={!!c.disabled} data-testid={`tag-${c.node}`} onClick={() => choose(c)}
-                style={c.shaft && s.owners[c.shaft] !== undefined ? { ['--c' as string]: PLAYER_COLORS[s.owners[c.shaft]] } : undefined}>
+                style={c.disabled ? undefined : { ['--c' as string]: c.shaft ? (s.owners[c.shaft] !== undefined ? PLAYER_COLORS[s.owners[c.shaft]] : '#4fe0d0') : NODES[c.node].route === 'archive' ? kindAt(c.node).color : '#6dffb0' }}>
                 {c.shaft && <Icon name={s.owners[c.shaft] === undefined ? 'lock' : 'open'} />}{c.label}
               </button>
             ))}
@@ -138,20 +159,27 @@ export function App() {
           {s.phase === 'over' && !g.busy && <EndScreen s={s} />}
         </>
       )}
-      {dialog === 'rules' && <RulesDialog onClose={() => setDialog(null)} onGuide={() => setDialog('guide')} />}
-      {dialog === 'guide' && <GuideDialog onClose={() => setDialog(null)} />}
-      {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
+      {dialog === 'rules' && <RulesDialog onClose={closeDialog} onGuide={() => setDialog('guide')} />}
+      {dialog === 'guide' && <GuideDialog onClose={closeDialog} />}
+      {dialog === 'settings' && <SettingsDialog onClose={closeDialog} />}
     </div>
   );
 }
 
+/** Bublina nad polem: co to je, co z toho je a ve kterém sektoru leží. */
 function Tip({ tip, s, w }: { tip: { node: string; x: number; y: number }; s: GameState; w: number }) {
-  const f = fieldAt(s, tip.node), x = SHAFT_AT[tip.node];
+  const f = fieldAt(s, tip.node), x = SHAFT_AT[tip.node], n = NODES[tip.node], kind = kindAt(tip.node);
+  const type = fieldType(s, tip.node), below = tip.y < 210;
+  const here = s.players.filter(p => p.node === tip.node).map(p => p.name);
   return (
-    <div className="tip" style={{ left: Math.min(Math.max(tip.x, 120), w - 120), top: tip.y }}>
-      <b>{f.name}</b><span>{f.desc}</span>
-      {s.crates.some(c => c.node === tip.node) && <span>Zásilka s kartou. Stačí projít.</span>}
-      {x && <span>{s.owners[x.id] === undefined ? `${x.name} je zamčená, hack stojí ${hackCost(s, x.id)}.` : `${x.name} patří: ${s.players[s.owners[x.id]].name}.`}</span>}
+    <div className={`tip${below ? ' below' : ''}`} style={{ left: Math.min(Math.max(tip.x, 150), w - 150), top: tip.y, ['--k' as string]: TYPE_COLOR[type] }}>
+      <b><Icon name={f.icon} />{f.name}</b>
+      <span>{type === 'fragment' ? `Vezmeš ${kind.name.toLowerCase()}. V Jádru je za něj ${RULES.data} bodů.` : f.desc}</span>
+      {type === 'core' && load(focus(s)) > 0 && <span>Vezeš data: {load(focus(s))}.</span>}
+      {s.crates.some(c => c.node === tip.node) && <span className="y">Leží tu zásilka s kartou. {s.players[s.current].control === 'human' && s.players[s.current].cards.length >= RULES.hand ? 'Máš plnou ruku, nejdřív nějakou kartu zahraj.' : 'Stačí projít.'}</span>}
+      {x && <span>{s.owners[x.id] === undefined ? `${x.name} je zamčená, odemčení stojí ${hackCost(s, x.id)} energie.` : `${x.name} patří hráči ${s.players[s.owners[x.id]].name}.`}</span>}
+      {here.length > 0 && <span>Stojí tu: {here.join(', ')}</span>}
+      {type !== 'core' && type !== 'start' && n && <small style={{ ['--k' as string]: kind.color }}>{kind.zone}</small>}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { VERSION } from '../engine/engine';
 import type { Command, GameEvent, GameState } from '../engine/types';
 
 /**
@@ -6,7 +7,7 @@ import type { Command, GameEvent, GameState } from '../engine/types';
  * odkud ho čte `npm run log`. Nikam jinam se neposílá.
  */
 export type LogEntry =
-  | { k: 'start'; at: string; resumed: boolean; state: GameState }
+  | { k: 'start'; at: string; resumed: boolean; rules?: number; state: GameState }
   | { k: 'cmd'; t: number; wait: number; anim: number; player: number; phase: string; c: Command; ev: GameEvent[] }
   | { k: 'jump'; t: number; what: 'undo' | 'redo' | 'undoRound'; state: GameState }
   | { k: 'note'; t: number; what: string }
@@ -31,7 +32,7 @@ class Recorder {
     // Čas pokračuje tam, kde záznam před obnovením skončil.
     const last = [...this.lines].reverse().map(l => /"t":(d+)/.exec(l)).find(Boolean);
     if (last) this.t0 -= Number(last[1]);
-    this.add({ k: 'start', at: new Date().toISOString(), resumed: !!resumeId, state });
+    this.add({ k: 'start', at: new Date().toISOString(), resumed: !!resumeId, rules: VERSION, state });
     this.keep();
     this.prune();
   }

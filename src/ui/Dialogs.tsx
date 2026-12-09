@@ -22,37 +22,37 @@ export function RulesDialog({ onClose, onGuide }: { onClose: () => void; onGuide
     <Dialog title="Pravidla" onClose={onClose} id="rules-dialog">
       <div className="rules">
         <button className="btn" data-testid="rules-guide" onClick={onGuide}>Krátký návod s obrázky</button>
-        <p>Sbírej data, dones je k Jádru a nahraj je. Pak se kapslí vracíš na start a sestupuješ znovu. Hra má tři směny a vyhrává nejvíc bodů.</p>
+        <p>Sbírej data, dones je k Jádru a nahraj je. Pak se vrátíš na start a jdeš znovu. Hra má tři směny. Vyhrává, kdo má na konci nejvíc bodů.</p>
         <h3>Tvůj tah</h3>
         <ol>
           <li>Hoď dvěma kostkami. Předtím můžeš zahrát kartu (jednu za tah).</li>
-          <li>Jedna kostka je pohyb, druhá nabíjí: polovina nahoru, tedy 1 až 3 energie.</li>
-          <li>Chybí krok k dobrému poli? Přetaktuj: +1 pole za {RULES.clock} energie.</li>
-          <li>Na rozcestí vyber větev. Vyhodnotí se pole, na kterém skončíš.</li>
+          <li>Vyber, která kostka je pohyb. Druhá ti dá energii: polovinu hodu zaokrouhlenou nahoru, tedy 1 až 3.</li>
+          <li>Chybí ti k dobrému poli jeden krok? Přetaktuj: půjdeš o 1 pole dál za {RULES.clock} energie, nejvýš {RULES.clockMax}× za tah.</li>
+          <li>Na rozcestí vyber cestu. Platí jen pole, na kterém skončíš.</li>
         </ol>
         <h3>Za co jsou body</h3>
         <dl>
           <dt className="fragment">Data</dt><dd>{RULES.data} bodů za kus, ale až po nahrání v Jádru. Do té doby ti je může někdo vzít.</dd>
           <dt>Sbírka</dt><dd>Obraz, zvuk a vzorek nahrané spolu: +{RULES.set}. Každý sektor má jiný druh.</dd>
-          <dt>Sestup</dt><dd>{RULES.descent} za dosažení Jádra, první ve směně +{RULES.first}.</dd>
-          <dt>Série</dt><dd>Konči každý tah na jiném užitečném poli. Od druhého v řadě 20 až 50 bodů za tah.</dd>
+          <dt>Jádro</dt><dd>{RULES.descent} bodů za dojití. Kdo je tam ve směně první, má +{RULES.first}.</dd>
+          <dt>Série</dt><dd>Konči několik tahů po sobě na užitečných polích, pokaždé jiných. Od druhého tahu 20 až 50 bodů za tah.</dd>
           <dt>Zakázky</dt><dd>Vždy máš dvě. Za splněnou 150 až 250 bodů a hned přijde nová.</dd>
           <dt>Vyznamenání</dt><dd>Na konci směny dvakrát +{RULES.award}. O co se hraje, víš předem.</dd>
-          <dt>Poslední směna</dt><dd>Nahraná data mají hodnotu 150 %. Nenahraná jsou na konci za {RULES.leftData}.</dd>
+          <dt>Poslední směna</dt><dd>Nahraná data mají hodnotu 150 %. Za nenahraná je na konci {RULES.leftData} bodů za kus.</dd>
         </dl>
-        <h3>Pole</h3>
+        <h3>Pole na plánu</h3>
         <dl>
           <dt className="power">Napájecí uzel</dt><dd>+{RULES.power} energie</dd>
           <dt className="terminal-f">Terminál</dt><dd>Záznam a volba A nebo B. Následky vidíš předem.</dd>
           <dt className="interference">Rušení</dt><dd>Zaplať {RULES.noise} energie a získej {RULES.repair} bodů za opravu, nebo příští tah stojíš.</dd>
-          <dt className="dock">Servisní dok</dt><dd>Moduly: {Object.values(MODULES).map(m => `${m.name.toLowerCase()} (${m.desc})`).join(', ')}. Každý další stojí o 1 energii víc.</dd>
+          <dt className="dock">Servisní dok</dt><dd>Vylepšení do konce hry: {Object.values(MODULES).map(m => `${m.name.toLowerCase()} (${m.desc})`).join(', ')}. Každý další stojí o 1 energii víc.</dd>
           <dt>Chodba a rozcestí</dt><dd>{RULES.explore} bodů za průzkum, ale přeruší sérii.</dd>
-          <dt>Zásilka</dt><dd>Žlutá bedna s kartou. Stačí přes ni projít.</dd>
+          <dt>Zásilka</dt><dd>Žlutá krabice s kartou. Stačí přes ni projít. Když už máš {RULES.hand} karty, zůstane ležet.</dd>
         </dl>
         <h3>Soupeři</h3>
-        <p>Skončíš-li na poli se soupeřem, můžeš ho vyzvat na duel. Vyšší hod bere data a 50 bodů, remíza patří vyzyvateli. Na startu a v Jádru se nebojuje.</p>
+        <p>Skončíš-li na poli se soupeřem, můžeš ho vyzvat na duel. Vyhraje vyšší hod a dostane 50 bodů. Když vyhraješ ty jako vyzyvatel, vezmeš soupeři jedna data, a pokud žádná nemá, až 2 energie. Když prohraješ, zaplatíš až 2 energie. Remíza patří vyzyvateli, pokud nemá soupeř štít. Na startu a v Jádru se nebojuje.</p>
         <h3>Šachty</h3>
-        <p>Nejkratší cesta, ale zamčená. Kdo zaplatí hack, vlastní ji do konce směny. Ostatní mu platí {RULES.toll} energii.</p>
+        <p>Nejkratší cesta, ale zamčená. Kdo ji odemkne energií, tomu patří do konce směny. Ostatní mu za průchod platí mýtné ({RULES.toll} energie).</p>
         <h3>Události a Správce</h3>
         <p>Události stanice se ohlašují kolo předem. Volitelný Správce po každém kole zhasíná část hlavní chodby.</p>
         <h3>Klávesy</h3>

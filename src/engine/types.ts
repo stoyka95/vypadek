@@ -33,6 +33,8 @@ export interface GameState {
   readonly shift: number; readonly shiftLen: number; readonly firstUpload: number | null;
   readonly crates: readonly { node: string; card: CardId }[]; readonly cardUsed: boolean; readonly grabbed: boolean; readonly clocked: number; readonly duel: number | null;
   readonly event: { readonly id: EventId; readonly left: number } | null; readonly forecast: EventId | null;
+  /** Poslední událost stanice, aby se hned neopakovala. Starší uložené hry ji nemají. */
+  readonly lastEvent?: EventId | null;
   readonly awards: readonly AwardId[]; readonly history: readonly (readonly number[])[];
   readonly overseer: { readonly node: string; readonly dark: readonly string[] } | null;
 }

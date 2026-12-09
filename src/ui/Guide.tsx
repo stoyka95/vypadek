@@ -43,13 +43,13 @@ function Plan({ focus }: { focus: Focus }) {
 
 const STEPS: { title: string; plan?: Focus; body: ReactNode }[] = [
   { title: 'O co jde', plan: 'route', body: <p>Ze <b>startu</b> vlevo jdeš stanicí do <b>Jádra</b> uprostřed. Cestou sbíráš data, v Jádru je proměníš v body. Pak tě hra vrátí na start a jdeš znovu. Kdo má na konci nejvíc bodů, vyhrál.</p> },
-  { title: 'Kde jsou data', plan: 'data', body: <p>Data jsou <b>barevné kosočtverce</b> a leží jen v <b>archivech</b>. Na rozcestí proto vyber <b>Archiv</b>, ne hlavní chodbu. Data vezmeš, když na jejich poli <b>skončíš tah</b>. S modulem Sběrač stačí jednou za tah projít.</p> },
+  { title: 'Kde jsou data', plan: 'data', body: <p>Data jsou <b>barevné kosočtverce</b> a leží jen v <b>archivech</b>. Na rozcestí proto vyber <b>Archiv</b>, ne hlavní chodbu. Data vezmeš, když na jejich poli <b>skončíš tah</b>. S vylepšením Sběrač stačí jednou za tah projít.</p> },
   {
     title: 'Jak se na ně trefit', body: (
       <>
         <p>Hodíš dvěma kostkami a vybereš, která je <b>pohyb</b>. Druhá ti sama přidá energii. Příklad: padne <b>5 a 2</b> a data leží dvě pole před tebou.</p>
         <div className="example"><span className="good"><Icon name="move" /><b>2 pole</b>skončíš na datech<Icon name="gem" /></span><span><Icon name="move" /><b>5 polí</b>data přeskočíš</span></div>
-        <p>Leží-li data o jedno pole dál, <b>přetaktuj</b>: za {RULES.clock} energie ujdeš o pole víc. Tlačítka v panelu ti vždy napíšou, kde skončíš.</p>
+        <p>Leží-li data o jedno pole dál, <b>přetaktuj</b>: za {RULES.clock} energie ujdeš o pole víc. Tlačítka dole ti vždy napíšou, kde skončíš.</p>
       </>
     ),
   },
@@ -61,7 +61,7 @@ const STEPS: { title: string; plan?: Focus; body: ReactNode }[] = [
       </>
     ),
   },
-  { title: 'Energie je jen palivo', plan: 'energy', body: <p>Zelená pole dávají <b>energii</b>. Na konci je za kus jen {RULES.leftEnergy} bodů, takže ji nešetři: za {RULES.clock} <b>přetaktuj</b>, odemkni <b>šachtu</b> (zkratku), zaplať <b>rušení</b> za {RULES.noise} a v <b>doku</b> kupuj moduly a karty. Stačí si nechat 5 až 10.</p> },
+  { title: 'Energie je jen palivo', plan: 'energy', body: <p>Zelená pole dávají <b>energii</b>. Na konci je za kus jen {RULES.leftEnergy} bodů, takže ji nešetři: za {RULES.clock} <b>přetaktuj</b>, odemkni <b>šachtu</b> (zkratku), zaplať <b>rušení</b> za {RULES.noise} a v <b>doku</b> kupuj vylepšení a karty. Stačí si nechat 5 až 10.</p> },
 ];
 
 export function GuideDialog({ onClose }: { onClose: () => void }) {

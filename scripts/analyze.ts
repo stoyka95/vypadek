@@ -5,7 +5,7 @@
 // npm run log -- tahy          nejnovější partie tah po tahu
 // npm run log -- boti 200      200 partií botů bez prohlížeče
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { apply, createGame, isLegal, ranking } from '../src/engine/engine';
+import { apply, createGame, isLegal, ranking, VERSION } from '../src/engine/engine';
 import { chooseCommand } from '../src/engine/bots';
 import { NODES } from '../src/engine/map';
 import type { LogEntry } from '../src/game/recorder';
@@ -13,7 +13,7 @@ import type { BotLevel, GameEvent, GameState } from '../src/engine/types';
 
 interface Step { c: { t: string }; ev: GameEvent[]; wait: number; anim: number }
 interface Turn { player: number; round: number; shift: number; steps: Step[] }
-interface Game { name: string; state: GameState; turns: Turn[]; problems: string[]; notes: string[]; ms: number; undos: number }
+interface Game { name: string; state: GameState; turns: Turn[]; problems: string[]; notes: string[]; ms: number; undos: number; old?: boolean }
 
 /** Co se u stavu nikdy nesmí stát. */
 function broken(s: GameState): string[] {
@@ -42,11 +42,12 @@ function read(name: string, text: string): Game {
     return t;
   };
   text.split('\n').forEach((line, i) => {
-    if (!line.trim()) return;
+    if (!line.trim() || g.old) return;
     let e: LogEntry;
     try { e = JSON.parse(line); } catch { return bad(i + 1, 'nečitelný řádek záznamu'); }
     switch (e.k) {
       case 'start':
+        if ((e.rules ?? 1) !== VERSION) g.old = true;
         if (e.resumed && g.state && JSON.stringify(e.state) !== JSON.stringify(g.state)) bad(i + 1, 'pokračování nenavazuje na poslední stav');
         g.state = e.state; replaying = true; break;
       case 'jump': {
@@ -77,7 +78,7 @@ function read(name: string, text: string): Game {
 function headless(seed: number): Game {
   const lines: string[] = [];
   let s = createGame({ seed, players: ['normal', 'normal', 'smart'].map((c, i) => ({ name: `Bot ${i + 1}`, control: c as BotLevel })), shiftLen: 14 });
-  lines.push(JSON.stringify({ k: 'start', at: '', resumed: false, state: s }));
+  lines.push(JSON.stringify({ k: 'start', at: '', resumed: false, rules: VERSION, state: s }));
   for (let n = 0; s.phase !== 'over' && n < 20000; n++) {
     const c = chooseCommand(s, s.players[s.current].control as BotLevel), r = apply(s, c);
     lines.push(JSON.stringify({ k: 'cmd', t: 0, wait: 0, anim: 0, player: s.current, phase: s.phase, c, ev: r.events }));
@@ -154,5 +155,5 @@ if (a === 'boti') {
   const files = existsSync('logs') ? readdirSync('logs').filter(f => f.endsWith('.jsonl')).map(f => `logs/${f}`).sort((x, y) => statSync(x).mtimeMs - statSync(y).mtimeMs) : [];
   const pick = a && a !== 'vse' && a !== 'tahy' ? [a] : a === 'vse' ? files : files.slice(-1);
   if (!pick.length) console.log('Složka logs je prázdná. Spusť npm run dev a zahraj si.');
-  for (const f of pick) { const g = read(f, readFileSync(f, 'utf8')); if (!g.state) { console.log(`${f}: prázdný záznam`); continue; } if (a === 'tahy') turns(g); report(g); }
+  for (const f of pick) { const g = read(f, readFileSync(f, 'utf8')); if (g.old) { console.log(`${f}: hráno podle starších pravidel, tahy už nejde přehrát`); continue; } if (!g.state) { console.log(`${f}: prázdný záznam`); continue; } if (a === 'tahy') turns(g); report(g); }
 }

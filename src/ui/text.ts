@@ -1,30 +1,46 @@
 import { fieldType, hackCost, RULES, stepsFor } from '../engine/engine';
+import { KINDS, kindOfZone } from '../engine/content';
 import { MAP, NODES } from '../engine/map';
-import type { Control, FieldType, GameState } from '../engine/types';
+import type { Control, FieldType, GameState, ModuleId, Player } from '../engine/types';
 
-export const FIELD: Record<FieldType, { name: string; desc: string }> = {
-  start: { name: 'Nouzová kabina', desc: 'Odtud všichni vyrážejí.' },
-  corridor: { name: 'Chodba', desc: `${RULES.explore} bodů za průzkum. Přeruší sérii.` },
-  junction: { name: 'Rozcestí', desc: 'Vybíráš větev: chodba, archiv, nebo šachta.' },
-  power: { name: 'Napájecí uzel', desc: `+${RULES.power} energie.` },
-  terminal: { name: 'Terminál', desc: 'Záznam s volbou A nebo B.' },
-  fragment: { name: 'Datové pole', desc: 'Vezmeš data. V Jádru za ně je 100 bodů, za tři různá +200.' },
-  interference: { name: 'Rušení', desc: `Oprava za ${RULES.noise} energie dá ${RULES.repair} bodů, jinak příští tah stojíš.` },
-  dock: { name: 'Servisní dok', desc: 'Moduly a karty za energii.' },
-  core: { name: 'Jádro', desc: `Nahraješ data, dostaneš ${RULES.descent} bodů a vrátíš se na start.` },
+/** Jméno, ikona a smysl každého pole. Stejné texty má legenda, nápověda nad plánem i pravidla. */
+/** Vylepšení na tlačítko v doku, kam se celý popis nevejde. */
+export const MODULE_SHORT: Record<ModuleId, string> = { servo: '+1 k pohybu', shield: 'bez rušení', converter: '+2 energie z uzlů', grip: 'data i cestou' };
+export const FIELD: Record<FieldType, { name: string; icon: string; desc: string }> = {
+  fragment: { name: 'Data', icon: 'gem', desc: `Vezmeš je. V Jádru ${RULES.data} bodů za kus.` },
+  core: { name: 'Jádro', icon: 'core', desc: `Cíl cesty: nahraješ data a ${RULES.descent} bodů navíc.` },
+  power: { name: 'Energie', icon: 'bolt', desc: `Napájecí uzel: +${RULES.power} energie.` },
+  terminal: { name: 'Terminál', icon: 'screen', desc: 'Záznam, vybereš odpověď A, nebo B.' },
+  dock: { name: 'Dok', icon: 'cog', desc: 'Nákup vylepšení a karet za energii.' },
+  interference: { name: 'Rušení', icon: 'noise', desc: `Zaplať ${RULES.noise} energie (+${RULES.repair} bodů), jinak příště stojíš.` },
+  junction: { name: 'Rozcestí', icon: 'fork', desc: 'Vybíráš cestu: chodba, archiv, šachta.' },
+  corridor: { name: 'Chodba', icon: 'dots', desc: `+${RULES.explore} bodů za průzkum.` },
+  start: { name: 'Start', icon: 'home', desc: 'Odtud se vyráží. Z Jádra se sem vracíš.' },
 };
 export const CONTROL: Record<Control, string> = { human: 'Člověk', easy: 'Bot snadný', normal: 'Bot normální', smart: 'Bot chytrý' };
-export const ROUTE = { main: ['Hlavní chodba', 'Energie, ale žádná data'], archive: ['Archivní křídlo', 'Tady leží data, hrozí rušení'], shaft: ['Šachta', 'Nejkratší cesta'] } as const;
+export const ROUTE = {
+  main: { name: 'Hlavní chodba', gives: 'Energie, žádná data', icon: 'bolt' },
+  archive: { name: 'Archiv', gives: 'Data, ale i rušení', icon: 'gem' },
+  shaft: { name: 'Šachta', gives: 'Zkratka', icon: 'lock' },
+} as const;
 
 export function plural(n: number, one: string, few: string, many: string): string {
   return n === 1 ? one : n >= 2 && n <= 4 ? few : many;
 }
 export const fields = (n: number) => `${n} ${plural(n, 'pole', 'pole', 'polí')}`;
+export const points = (n: number) => `${n.toLocaleString('cs-CZ')} ${plural(n, 'bod', 'body', 'bodů')}`;
 
-/** Kam se dá dojít s danou kostkou, včetně všech větví, na které hráč má. */
-export function reach(s: GameState, die: number, energyGain: number): { nodes: string[]; ends: string[] } {
+/** Hráč, kterému se ukazují úkoly, náklad a karty: člověk na tahu, jinak první člověk. */
+export const focus = (s: GameState): Player => {
+  const now = s.players[s.current];
+  return now.control === 'human' ? now : s.players.find(p => p.control === 'human') ?? now;
+};
+/** Hraje proti botům jediný člověk? Pak je to „ty“. */
+export const solo = (s: GameState) => s.players.filter(p => p.control === 'human').length === 1;
+
+/** Kam se dá dojít z pole, zbývá-li `left` kroků, včetně větví, na které hráč má. */
+export function explore(s: GameState, from: string, left: number, energy: number): { nodes: string[]; ends: string[] } {
   const p = s.players[s.current], nodes = new Set<string>(), ends = new Set<string>();
-  const energy = p.energy + energyGain;
   const go = (id: string, left: number) => {
     if (left === 0 || id === MAP.core) { ends.add(id); return; }
     for (const n of NODES[id].next) {
@@ -37,9 +53,19 @@ export function reach(s: GameState, die: number, energyGain: number): { nodes: s
       go(n, left - 1);
     }
   };
-  const steps = stepsFor(p, die, s);
-  if (steps > 0) go(p.node, steps);
+  go(from, left);
   ends.forEach(e => nodes.delete(e));
   return { nodes: [...nodes], ends: [...ends] };
 }
+/** Kam se dá dojít s danou kostkou. */
+export function reach(s: GameState, die: number, energyGain: number): { nodes: string[]; ends: string[] } {
+  const p = s.players[s.current], steps = stepsFor(p, die, s);
+  return steps > 0 ? explore(s, p.node, steps, p.energy + energyGain) : { nodes: [], ends: [] };
+}
+/** Názvy polí, kde tah může skončit (víc jich je kvůli rozcestí). */
+export function endNames(s: GameState, ends: string[]): string {
+  const uniq = [...new Set(ends.map(id => FIELD[fieldType(s, id)].name))];
+  return uniq.length > 2 ? 'podle cesty, kterou zvolíš' : uniq.join(' nebo ');
+}
 export const fieldAt = (s: GameState | null, id: string) => FIELD[s ? fieldType(s, id) : NODES[id].type];
+export const kindAt = (id: string) => KINDS[kindOfZone(NODES[id].zone)];

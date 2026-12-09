@@ -4,11 +4,13 @@ import { nextRandom, rollInt } from './rng';
 import { TERMINALS, terminalFor } from './terminals';
 import type { Command, EnergyReason, FieldType, GameEvent, GameOptions, GameState, ModuleId, Player, Result, Source } from './types';
 
+/** Verze pravidel v záznamu hry. Zvýšit při každé změně, po které by staré záznamy dopadly jinak. */
+export const VERSION = 2;
 export const SHIFTS = 3;
 export const RULES = {
   startEnergy: [0, 3, 8, 12], power: 3, toll: 1, dockCost: 3, hand: 3, maxCrates: 3,
   data: 100, set: 200, descent: 150, first: 100, lastShift: 1.5,
-  comboStep: 10, comboMax: 5, award: 200, duel: 50, crate: 20, explore: 20, repair: 40, leftData: 50, leftEnergy: 5, noise: 2, clock: 3, clockMax: 1, cardCost: 4,
+  comboStep: 10, comboMax: 5, award: 200, duel: 50, crate: 20, explore: 20, repair: 40, leftData: 50, leftEnergy: 5, noise: 2, clock: 3, clockMax: 2, cardCost: 4,
 };
 export const MODULES: Record<ModuleId, { name: string; desc: string }> = {
   servo: { name: 'Servopohon', desc: '+1 k pohybu' },
@@ -24,7 +26,7 @@ export function createGame(o: GameOptions): GameState {
   const s: Draft = {
     seed: o.seed, rng: o.seed | 0, current: 0, round: 1, phase: 'roll', dice: null, moveDie: null, steps: 0,
     owners: {}, overseer: o.overseer ? { node: MAP.start, dark: [] } : null,
-    shift: 1, shiftLen: o.shiftLen ?? 14, firstUpload: null, crates: [], cardUsed: false, grabbed: false, clocked: 0, duel: null, event: null, forecast: null, awards: [], history: [],
+    shift: 1, shiftLen: o.shiftLen ?? 14, firstUpload: null, crates: [], cardUsed: false, grabbed: false, clocked: 0, duel: null, event: null, forecast: null, lastEvent: null, awards: [], history: [],
     players: o.players.map((p, id) => ({
       id, name: p.name, control: p.control, node: MAP.start, energy: RULES.startEnergy[id], cargo: [0, 0, 0], score: 0,
       tally: { data: 0, descents: 0, contracts: 0, combo: 0, awards: 0, duels: 0, explore: 0, finish: 0 },
@@ -109,7 +111,7 @@ export function cardCommands(s: GameState): Command[] {
       case 'charge': if (idle) add(); break;
       case 'boost': if (early && !p.stalled) add(); break;
       case 'reroll': if (s.phase === 'assign') add(); break;
-      case 'key': if (s.phase === 'branch' && SHAFT_AT[p.node] && s.owners[SHAFT_AT[p.node].id] === undefined) add(); break;
+      case 'key': if ((s.phase === 'branch' || s.phase === 'action') && SHAFT_AT[p.node] && s.owners[SHAFT_AT[p.node].id] === undefined) add(); break;
       case 'backup': if (idle && load(p)) add(); break;
       case 'magnet': if (idle && p.node !== MAP.start) add(); break;
       case 'emp': if (idle) s.players.forEach(q => q !== p && add(q.id)); break;
@@ -275,7 +277,7 @@ const dataOnField = (s: GameState) => (s.event?.id === 'storm' ? 2 : 1);
 
 function upload(s: Draft, p: Player, cargo: [number, number, number], remote: boolean, ev: GameEvent[]) {
   const points = haulValue(s, cargo), n = cargo[0] + cargo[1] + cargo[2];
-  const first = !remote && s.firstUpload === null;
+  const first = !remote && n > 0 && s.firstUpload === null;
   p.cargo = [p.cargo[0] - cargo[0], p.cargo[1] - cargo[1], p.cargo[2] - cargo[2]];
   ev.push({ e: 'uploaded', player: p.id, cargo, points, sets: Math.min(...cargo), first, ...(remote ? { remote } : {}) });
   award(p, points, 'data', 'data', ev);
@@ -302,11 +304,10 @@ function giveCard(p: Player, card: CardId): boolean {
 }
 function openCrate(s: Draft, p: Player, ev: GameEvent[]) {
   const box = s.crates.find(c => c.node === p.node);
-  if (!box) return;
+  // S plnou rukou zásilka zůstane ležet, ať karta nepropadne.
+  if (!box || !giveCard(p, box.card)) return;
   s.crates = s.crates.filter(c => c !== box);
-  const got = giveCard(p, box.card);
-  ev.push({ e: 'crate', player: p.id, node: box.node, card: got ? box.card : null });
-  if (!got) gain(p, 2, 'card', ev);
+  ev.push({ e: 'crate', player: p.id, node: box.node, card: box.card });
   award(p, RULES.crate, 'contracts', 'zásilka', ev);
   bump(s, p, 'crate', 1, ev);
 }
@@ -481,8 +482,8 @@ function endRound(s: Draft, ev: GameEvent[]): boolean {
   }
   if (s.forecast) { s.event = { id: s.forecast, left: 2 }; s.forecast = null; ev.push({ e: 'stationEvent', id: s.event.id }); }
   else if (!s.event && s.round % 2 === 0) {
-    const ids = Object.keys(EVENTS) as EventId[];
-    s.forecast = ids[pickInt(s, ids.length)];
+    const ids = (Object.keys(EVENTS) as EventId[]).filter(id => id !== s.lastEvent);
+    s.forecast = s.lastEvent = ids[pickInt(s, ids.length)];
     ev.push({ e: 'forecast', id: s.forecast });
   }
   if (s.overseer) moveOverseer(s, ev);

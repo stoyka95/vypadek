@@ -1,7 +1,9 @@
 import { MAP, NODES } from '../engine/map';
 import { kindOfZone, KINDS } from '../engine/content';
 import type { MapNode } from '../engine/types';
-import { box, C, cbox, Ctx, cylinder, ellipse, iso, onFloor, onWall, poly, Pt, rgba, seeded, U, WORLD } from './iso';
+import { box, C, cbox, Ctx, cylinder, drawGlow, ellipse, proj as iso, onFloor, onWall, poly, Pt, rgba, seeded, WORLD } from './iso';
+import { drawPad, icon, mix, TYPE_COLOR } from './pads';
+export { TYPE_COLOR };
 
 /** Statická vrstva stanice: předkreslí se jednou a pak se jen kopíruje. */
 const SLABS: { r: [number, number, number, number]; kind: 'room' | 'hall' }[] = [
@@ -11,17 +13,29 @@ const SLABS: { r: [number, number, number, number]; kind: 'room' | 'hall' }[] = 
   { r: [-0.9, 3.5, 5.7, 14], kind: 'room' }, { r: [5.9, -0.8, 16.3, 6], kind: 'room' }, { r: [16.1, 4, 22.9, 15.4], kind: 'room' },
 ];
 export const CORE = { x: 11, y: 10, r: 3.5 };
+/** Výška středu zářící koule Jádra. */
+export const ORB = 1.25;
 
-const STEEL = { top: '#22343f', left: '#131f27', right: '#0b141a', edge: 'rgba(120,190,220,.28)' };
-const DARK = { top: '#172730', left: '#0d171d', right: '#080e12', edge: 'rgba(99,210,255,.2)' };
-export const TYPE_COLOR: Record<MapNode['type'], string> = {
-  start: C.ice, corridor: '#86a9ba', junction: C.ice, power: C.phosphor, terminal: C.azure,
-  fragment: '#a8ecff', interference: C.danger, dock: '#4fe0d0', core: C.azure,
-};
+// Výzdoba je schválně tlumená, aby se nepletla s poli.
+const STEEL = { top: '#1f333e', left: '#14232c', right: '#0d171e', edge: 'rgba(120,190,220,.16)' };
+const DARK = { top: '#182a34', left: '#101c24', right: '#0a1318', edge: 'rgba(120,190,220,.12)' };
 
-/** Světla a blikající diody, které si dynamická vrstva oživí. */
-export interface Lamp { x: number; y: number; z: number; color: string; r: number; kind: 'steady' | 'flicker' | 'led' | 'tank' | 'window'; ph: number }
-export const LAMPS: Lamp[] = [];
+/** Sektory po řadě: deska, tři pruhy (hlavní chodba, archiv) a cedule na zadní stěně. */
+interface Sign { axis: 'x' | 'y'; fix: number; from: number; to: number; z: number }
+type Rect = [number, number, number, number];
+const SECTORS: { kind: 0 | 1 | 2; main: Rect; archive: Rect; sign: Sign; text: { main: [number, number]; archive: [number, number]; rot: number } }[] = [
+  { kind: 0, main: [-0.62, 3.75, 1, 13.75], archive: [4.02, 3.75, 5.6, 13.75], sign: { axis: 'y', fix: -0.75, from: 3.55, to: 10.05, z: 0.52 }, text: { main: [1.5, 9.9], archive: [3.52, 10.6], rot: -Math.PI / 2 } },
+  { kind: 1, main: [6.15, -0.52, 16.1, 1.1], archive: [6.15, 4.12, 16.1, 5.7], sign: { axis: 'x', fix: -0.65, from: 7.5, to: 13, z: 0.52 }, text: { main: [9.9, 1.6], archive: [9.6, 3.62], rot: 0 } },
+  { kind: 2, main: [21, 4.25, 22.6, 15.1], archive: [16.4, 4.25, 18, 15.1], sign: { axis: 'y', fix: 16.25, from: 9, to: 14.4, z: 0.6 }, text: { main: [20.5, 7.6], archive: [18.5, 7.4], rot: -Math.PI / 2 } },
+];
+
+/** Horní hrany cedulí sektorů, aby je kamera nenechala za panelem. */
+export const SIGNS = SECTORS.map(({ sign: s }) => (s.axis === 'x' ? { x0: s.from, x1: s.to, y0: s.fix, y1: s.fix, z1: s.z + 1.42 } : { x0: s.fix, x1: s.fix, y0: s.from, y1: s.to, z1: s.z + 1.42 }))
+  .concat({ x0: 0.85, x1: 0.85, y0: 14.9, y1: 17.4, z1: 1.6 });
+
+/** Světla, která se zapečou do předkreslené vrstvy. */
+interface Lamp { x: number; y: number; z: number; color: string; r: number; a: number }
+const LAMPS: Lamp[] = [];
 
 export function renderStation(scale: number): HTMLCanvasElement {
   const cv = document.createElement('canvas');
@@ -39,18 +53,33 @@ export function renderStation(scale: number): HTMLCanvasElement {
   corePlatform(c);
   SLABS.forEach(s => slabTop(c, s.r, s.kind, rnd));
   // Každý sektor má vlastní barvu podle dat, která v něm leží.
-  SLABS.filter(s => s.kind === 'room').forEach(({ r: [x0, y0, x1, y1] }, i) => poly(c, [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)], rgba(KINDS[i].color, 0.2), rgba(KINDS[i].color, 0.9), 3));
-  floorLettering(c);
+  SLABS.filter(s => s.kind === 'room').forEach(({ r: [x0, y0, x1, y1] }, i) => {
+    const P = [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)];
+    poly(c, P, rgba(KINDS[i].color, 0.12));
+    // Světlo uprostřed místnosti
+    c.save(); c.beginPath(); P.forEach(([x, y], j) => (j ? c.lineTo(x, y) : c.moveTo(x, y))); c.clip();
+    c.globalCompositeOperation = 'lighter';
+    drawGlow(c, KINDS[i].color, ...iso((x0 + x1) / 2, (y0 + y1) / 2), 420, 0.2, 200);
+    c.restore();
+    c.save(); c.shadowColor = KINDS[i].color; c.shadowBlur = 18 * scale;
+    poly(c, P, null, KINDS[i].color, 3);
+    c.restore();
+  });
+  carpets(c);
   corridors(c);
 
   // Vše s výškou se kreslí odzadu dopředu.
   const items: { k: number; d: () => void }[] = [];
   const add = (x: number, y: number, d: () => void) => items.push({ k: x + y, d });
   walls(c, add, rnd);
-  props(c, add, rnd);
-  reactor(c, add);
-  MAP.nodes.forEach(n => add(n.x - 0.5, n.y - 0.5, () => pad(c, n)));
+  signs(c, add, scale);
+  props(c, add);
+  reactor(c, add, scale);
+  MAP.nodes.forEach(n => add(n.x - 0.5, n.y - 0.5, () => drawPad(c, n)));
   items.sort((a, b) => a.k - b.k).forEach(i => i.d());
+  c.globalCompositeOperation = 'lighter';
+  for (const l of LAMPS) { const [x, y] = iso(l.x, l.y, l.z); drawGlow(c, l.color, x, y, l.r, l.a); }
+  c.globalCompositeOperation = 'source-over';
   return cv;
 }
 
@@ -67,25 +96,23 @@ function ground(c: Ctx) {
       const x = cx + Math.cos(t) * R * 1.28 * w, y = cy + Math.sin(t) * R * 0.64 * w;
       if (a) c.lineTo(x, y); else c.moveTo(x, y);
     }
-    c.strokeStyle = rgba(C.azure, k % 5 === 0 ? 0.13 : 0.05);
+    c.strokeStyle = rgba(C.azure, k % 5 === 0 ? 0.1 : 0.035);
     c.lineWidth = k % 5 === 0 ? 1.2 : 0.8;
     c.stroke();
   }
   c.restore();
 }
 
+/** Z každého archivu vede do Jádra kabel v barvě jeho dat: je vidět, kam data patří. */
 function coreCables(c: Ctx) {
   const runs: Pt[][] = [
-    [[5.7, 8.6], [7.2, 8.6], [8.2, 9.4]], [[5.7, 9], [7, 9], [8, 9.8]], [[11, 6], [11, 7]], [[11.5, 6], [11.5, 7]],
-    [[16.1, 9.6], [14.8, 9.6], [14.2, 9.8]], [[16.1, 10], [15, 10], [14.3, 10.2]],
+    [[5.7, 8.4], [7.1, 8.4], [8.4, 9.4]], [[11.1, 6], [11.1, 7.2]], [[16.1, 9.8], [14.9, 9.8], [13.8, 9.9]],
   ];
-  for (const r of runs) {
-    const p = r.map(([x, y]) => iso(x, y, -0.3));
-    for (const [col, w] of [['#0a1318', 9], ['#1b2b35', 6], ['#2d4552', 1.5]] as const) {
-      c.beginPath(); p.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-      c.strokeStyle = col; c.lineWidth = w; c.stroke();
-    }
-  }
+  runs.forEach((r, i) => {
+    const p = r.map(([x, y]) => iso(x, y, -0.2));
+    const line = (col: string, w: number) => { c.beginPath(); p.forEach(([x, y], j) => (j ? c.lineTo(x, y) : c.moveTo(x, y))); c.strokeStyle = col; c.lineWidth = w; c.stroke(); };
+    line('#060c10', 16); line('#1b2b35', 11); line(rgba(KINDS[i].color, 0.35), 6); line(KINDS[i].color, 2);
+  });
 }
 
 function slabSides(c: Ctx, [x0, y0, x1, y1]: number[]) {
@@ -144,18 +171,21 @@ function slabTop(c: Ctx, [x0, y0, x1, y1]: number[], kind: string, rnd: () => nu
   c.beginPath(); c.moveTo(...P[3]); c.lineTo(...P[0]); c.lineTo(...P[1]); c.stroke();
 }
 
-function floorLettering(c: Ctx) {
-  const t = (x: number, y: number, text: string, size: number, rot: number, a = 0.2) => onFloor(c, x, y, 0, () => {
-    c.rotate(rot);
-    c.font = `800 ${size}px "Big Shoulders Stencil Display", sans-serif`;
-    c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillStyle = rgba(C.ice, a); c.fillText(text, 0, 0);
-  });
-  t(2.5, 17.2, 'NOUZOVÁ KABINA', 0.46, 0, 0.4);
-  t(5.28, 8.6, 'ARCHIV UBIKACÍ', 0.5, -Math.PI / 2, 0.3); t(-0.46, 8.6, 'OBYTNÝ SEKTOR', 0.5, -Math.PI / 2, 0.3);
-  t(11.1, 5.52, 'ARCHIV VZORKŮ', 0.5, 0, 0.3); t(11.1, -0.36, 'LABORATOŘE', 0.5, 0, 0.3);
-  t(16.62, 9.7, 'ARCHIV PROVOZU', 0.5, -Math.PI / 2, 0.3); t(22.4, 9.7, 'STROJOVNA', 0.5, -Math.PI / 2, 0.3);
-  t(13, 17.2, 'PŘEDSÍŇ JÁDRA', 0.4, 0, 0.35);
+/** Pruhy podlahy: vně hlavní chodba s energií, uvnitř archiv s daty. */
+function carpets(c: Ctx) {
+  for (const z of SECTORS) {
+    const col = KINDS[z.kind].color;
+    const band = ([x0, y0, x1, y1]: Rect, fill: string, edge: string) => poly(c, [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)], fill, edge, 1.4);
+    band(z.main, rgba(C.phosphor, 0.07), rgba(C.phosphor, 0.22));
+    band(z.archive, rgba(col, 0.24), rgba(col, 0.55));
+    const word = ([x, y]: [number, number], text: string, tone: string) => onFloor(c, x, y, 0, () => {
+      c.rotate(z.text.rot); c.scale(0.01, 0.01);
+      c.font = '800 78px "Big Shoulders Stencil Display", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = tone; c.fillText(text, 0, 4);
+    });
+    word(z.text.main, 'CHODBA: ENERGIE', rgba(mix(C.phosphor, '#ffffff', 0.15), 0.75));
+    word(z.text.archive, 'ARCHIV: DATA', rgba(mix(col, '#ffffff', 0.25), 0.95));
+  }
 }
 
 /** Úseky mezi poli: pás chodby, u šachet zapuštěný kanál. */
@@ -164,24 +194,31 @@ function edgeKind(a: MapNode, b: MapNode): 'main' | 'archive' | 'shaft' {
   return a.shaft || b.shaft ? 'shaft' : a.route === 'archive' || b.route === 'archive' ? 'archive' : 'main';
 }
 function corridors(c: Ctx) {
-  const strip = (a: MapNode, b: MapNode, w: number, fill: string, edge: string | null) => {
+  const strip = (a: MapNode, b: MapNode, w: number, fill: string, edge: string | null, ew = 1.6) => {
     const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy), nx = (-dy / l) * w, ny = (dx / l) * w, ex = (dx / l) * w, ey = (dy / l) * w;
     poly(c, [iso(a.x + nx - ex, a.y + ny - ey), iso(b.x + nx + ex, b.y + ny + ey), iso(b.x - nx + ex, b.y - ny + ey), iso(a.x - nx - ex, a.y - ny - ey)], fill);
     if (!edge) return;
-    c.strokeStyle = edge; c.lineWidth = 1.2;
+    c.strokeStyle = edge; c.lineWidth = ew;
     for (const s of [1, -1]) { c.beginPath(); c.moveTo(...iso(a.x + nx * s, a.y + ny * s)); c.lineTo(...iso(b.x + nx * s, b.y + ny * s)); c.stroke(); }
   };
-  for (const e of EDGES) strip(e.a, e.b, e.kind === 'shaft' ? 0.5 : 0.58, '#04090c', null);
+  const tone = (e: (typeof EDGES)[number]) => (e.kind === 'shaft' ? '#ffd36a' : e.kind === 'archive' ? KINDS[kindOfZone(e.b.zone)].color : e.a.route === 'main' || e.b.route === 'main' ? C.phosphor : e.b.type === 'core' ? C.azure : '#a9dcf2');
+  for (const e of EDGES) strip(e.a, e.b, e.kind === 'shaft' ? 0.46 : 0.5, '#04090c', null);
   for (const e of EDGES) {
-    if (e.kind === 'main') strip(e.a, e.b, 0.47, '#3b6478', rgba(C.azure, 0.95));
-    if (e.kind === 'archive') strip(e.a, e.b, 0.47, '#2c4552', rgba(KINDS[Math.max(0, Math.min(2, kindOfZone(e.b.zone)))].color, 0.7));
-    if (e.kind === 'shaft') {
-      strip(e.a, e.b, 0.36, '#0a1116', rgba('#ffd36a', 0.6));
-      const l = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
-      for (let d = 0.6; d < l - 0.4; d += 0.28) { // šipky na dně šachty
-        const x = e.a.x + ((e.b.x - e.a.x) * d) / l, y = e.a.y + ((e.b.y - e.a.y) * d) / l, ang = Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x);
-        onFloor(c, x, y, 0, () => { c.rotate(ang); c.strokeStyle = 'rgba(255,211,106,.5)'; c.lineWidth = 0.06; c.beginPath(); c.moveTo(-0.08, -0.2); c.lineTo(0.06, 0); c.lineTo(-0.08, 0.2); c.stroke(); });
-      }
+    const col = tone(e);
+    if (e.kind === 'shaft') strip(e.a, e.b, 0.36, '#0b1217', rgba(col, 0.4), 1.2);
+    else strip(e.a, e.b, 0.42, mix('#32566a', col, e.kind === 'archive' ? 0.3 : 0.14), rgba(col, 0.75));
+  }
+  // Směr cesty: šipky mezi poli, tam kde je místo.
+  for (const e of EDGES) {
+    const l = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y), ang = Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x), big = e.b.type === 'core' ? 1.5 : e.kind === 'shaft' ? 0.8 : l > 1.6 ? 1.15 : 1;
+    const n = Math.max(1, Math.floor((l - 0.95) / (0.42 * big)));
+    for (let i = 0; i < n; i++) {
+      const q = (l / 2 + (i - (n - 1) / 2) * 0.42 * big) / l;
+      onFloor(c, e.a.x + (e.b.x - e.a.x) * q, e.a.y + (e.b.y - e.a.y) * q, 0, () => {
+        c.rotate(ang); c.scale(big, big);
+        c.beginPath(); c.moveTo(-0.13, -0.24); c.lineTo(-0.01, -0.24); c.lineTo(0.15, 0); c.lineTo(-0.01, 0.24); c.lineTo(-0.13, 0.24); c.lineTo(0.03, 0); c.closePath();
+        c.fillStyle = rgba(tone(e), e.kind === 'shaft' ? 0.4 : e.kind === 'main' && !e.a.route && !e.b.route ? 0.95 : 0.8); c.fill();
+      });
     }
   }
 }
@@ -189,34 +226,20 @@ function corridors(c: Ctx) {
 type Add = (x: number, y: number, d: () => void) => void;
 
 function walls(c: Ctx, add: Add, rnd: () => number) {
-  const H = 0.82;
+  const H = 0.5;
   const seg = (axis: 'x' | 'y', fix: number, from: number, to: number) => {
     const n = Math.max(1, Math.round((to - from) / 1.3)), w = (to - from) / n;
     for (let i = 0; i < n; i++) {
       const s = from + i * w, e = s + w, k = rnd();
-      const depth = axis === 'x' ? s + fix - 0.4 : s + fix - 0.4;
-      add(depth, 0, () => {
-        const f = { top: '#41606f', left: '#24404e', right: '#1c323e', edge: 'rgba(140,210,240,.4)' };
-        if (axis === 'x') box(c, s, fix - 0.16, e, fix, 0, H, f); else box(c, fix - 0.16, s, fix, e, 0, H, f);
+      add(s + fix - 0.4, 0, () => {
+        const f = { top: '#4a6a7a', left: '#213843', right: '#1b2f3a', edge: 'rgba(160,220,245,.5)' };
+        if (axis === 'x') box(c, s, fix - 0.14, e, fix, 0, H, f); else box(c, fix - 0.14, s, fix, e, 0, H, f);
         const panel = () => {
-          c.strokeStyle = 'rgba(99,180,215,.2)'; c.lineWidth = 0.02;
-          c.strokeRect(0.05, -H + 0.06, w - 0.1, H - 0.12);
-          if (k > 0.5) { // okno do tmy
-            const g = c.createLinearGradient(0, -H, 0, 0);
-            g.addColorStop(0, rgba(C.azure, 0.42)); g.addColorStop(1, rgba(C.azure, 0.06));
-            c.fillStyle = g; c.fillRect(0.2, -H + 0.18, w - 0.4, 0.3);
-            c.strokeStyle = rgba(C.azure, 0.6); c.lineWidth = 0.02; c.strokeRect(0.2, -H + 0.18, w - 0.4, 0.3);
-          } else if (k > 0.25) { // trubky
-            for (let j = 0; j < 3; j++) { c.strokeStyle = ['#2f4a58', '#1d313c', '#3a5867'][j]; c.lineWidth = 0.06; c.beginPath(); c.moveTo(0, -0.22 - j * 0.12); c.lineTo(w, -0.22 - j * 0.12); c.stroke(); }
-          } else { // větrací mřížka
-            c.strokeStyle = 'rgba(0,0,0,.65)'; c.lineWidth = 0.03;
-            for (let j = 0; j < 5; j++) { c.beginPath(); c.moveTo(w * 0.3, -H + 0.22 + j * 0.08); c.lineTo(w * 0.7, -H + 0.22 + j * 0.08); c.stroke(); }
-          }
+          c.strokeStyle = 'rgba(99,180,215,.16)'; c.lineWidth = 0.02; c.strokeRect(0.04, -H + 0.05, w - 0.08, H - 0.1);
+          if (k > 0.55) { c.fillStyle = rgba(C.azure, 0.2); c.fillRect(0.2, -H + 0.14, w - 0.4, 0.16); }
         };
         if (axis === 'x') onWall(c, 'x', s, fix, 0, panel); else onWall(c, 'y', fix, e, 0, panel);
       });
-      if (k > 0.5) LAMPS.push(axis === 'x' ? { x: s + w / 2, y: fix, z: 0.5, color: C.azure, r: 26, kind: 'window', ph: k * 60 } : { x: fix, y: s + w / 2, z: 0.5, color: C.azure, r: 26, kind: 'window', ph: k * 60 });
-      else if (k < 0.12) LAMPS.push(axis === 'x' ? { x: s + w / 2, y: fix, z: 0.86, color: '#ffe2a8', r: 46, kind: 'flicker', ph: k * 300 } : { x: fix, y: s + w / 2, z: 0.86, color: '#ffe2a8', r: 46, kind: 'flicker', ph: k * 300 });
     }
   };
   // Zadní stěny sektorů s průchody pro chodby.
@@ -226,94 +249,85 @@ function walls(c: Ctx, add: Add, rnd: () => number) {
   seg('y', 0.85, 14.1, 17.5); seg('x', 15.85, 12.2, 18.5);
 }
 
-function props(c: Ctx, add: Add, rnd: () => number) {
-  const crate = (x: number, y: number, s = 0.42, z = 0) => add(x, y, () => {
-    cbox(c, x, y, s, s, z, s * 0.8, STEEL);
-    c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 1;
-    c.beginPath(); c.moveTo(...iso(x - s / 2, y + s / 2, z + s * 0.4)); c.lineTo(...iso(x + s / 2, y + s / 2, z + s * 0.4)); c.lineTo(...iso(x + s / 2, y - s / 2, z + s * 0.4)); c.stroke();
+/** Svítící cedule na stěnách: pořadí sektorů se musí dát přečíst na první pohled. */
+function signs(c: Ctx, add: Add, scale: number) {
+  const plate = (s: Sign, col: string, h: number, draw: (w: number) => void) => {
+    const w = s.to - s.from;
+    add(s.fix + s.from - 0.2, 0, () => {
+      for (const q of [0.12, 0.5, 0.88]) { const p = s.from + w * q; if (s.axis === 'x') cbox(c, p, s.fix - 0.1, 0.14, 0.1, 0, s.z + 0.1, STEEL); else cbox(c, s.fix - 0.1, p, 0.1, 0.14, 0, s.z + 0.1, STEEL); }
+      const f = { top: mix('#0b151b', col, 0.7), left: '#0a141a', right: '#0a141a', edge: col };
+      if (s.axis === 'x') box(c, s.from, s.fix - 0.1, s.to, s.fix, s.z, s.z + h, f); else box(c, s.fix - 0.1, s.from, s.fix, s.to, s.z, s.z + h, f);
+      onWall(c, s.axis, s.axis === 'x' ? s.from : s.fix, s.axis === 'x' ? s.fix : s.to, s.z, () => {
+        const g = c.createLinearGradient(0, -h, 0, 0);
+        g.addColorStop(0, rgba(col, 0.3)); g.addColorStop(1, rgba(col, 0.1));
+        c.fillStyle = g; c.fillRect(0, -h, w, h);
+        c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 14 * scale; c.fillRect(0, -h, w, 0.06); c.fillRect(0, -0.05, w, 0.05);
+        c.shadowBlur = 0;
+        c.scale(0.01, 0.01); c.textBaseline = 'alphabetic';
+        draw(w * 100);
+      });
+    });
+  };
+  const title = (text: string, x: number, y: number, size: number, col: string, align: CanvasTextAlign = 'left') => {
+    c.textAlign = align; c.font = `800 ${size}px "Big Shoulders Stencil Display", sans-serif`;
+    c.fillStyle = col; c.fillText(text, x, y);
+  };
+  SECTORS.forEach((z, i) => {
+    const q = KINDS[z.kind];
+    plate(z.sign, q.color, 1.42, () => {
+      c.fillStyle = q.color; c.fillRect(0, -142, 108, 142);
+      title(String(i + 1), 54, -27, 124, '#061016', 'center');
+      title(q.zone.toLocaleUpperCase('cs'), 132, -62, 92, '#ffffff');
+      icon(c, 'gem', 144, -29, 19, q.color);
+      c.textAlign = 'left'; c.font = '600 42px "IBM Plex Mono", monospace'; c.fillStyle = mix(q.color, '#ffffff', 0.35); c.fillText(`data: ${q.plural}`, 172, -16);
+    });
   });
+  plate({ axis: 'y', fix: 0.85, from: 14.9, to: 17.4, z: 0.52 }, C.ice, 1.05, w => title('START', w / 2, -22, 96, '#ffffff', 'center'));
+  plate({ axis: 'x', fix: 15.85, from: 12.4, to: 16.5, z: 0.52 }, C.azure, 0.86, w => title('PŘEDSÍŇ JÁDRA', w / 2, -18, 72, '#ffffff', 'center'));
+}
+
+/** Nábytek podle sektoru. Nízký a tmavý, aby nikdy nezakryl pole. */
+function props(c: Ctx, add: Add) {
+  const crate = (x: number, y: number, s = 0.36) => add(x, y, () => cbox(c, x, y, s, s, 0, s * 0.7, STEEL));
   const bed = (x: number, y: number) => add(x, y, () => {
-    cbox(c, x, y, 0.95, 0.5, 0, 0.2, DARK);
-    cbox(c, x + 0.05, y, 0.75, 0.42, 0.2, 0.08, { top: '#2c4450', left: '#1a2a33', right: '#13212a' });
-    cbox(c, x - 0.36, y, 0.16, 0.36, 0.2, 0.12, { top: '#6b8794', left: '#3d525d', right: '#32444e' });
-  });
-  const locker = (x: number, y: number) => add(x, y, () => {
-    cbox(c, x, y, 0.4, 0.34, 0, 0.72, STEEL);
-    const [px, py] = iso(x, y + 0.17, 0.45); c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(px - 1, py - 8, 2, 14);
+    cbox(c, x, y, 0.8, 0.46, 0, 0.16, DARK);
+    cbox(c, x - 0.28, y, 0.16, 0.34, 0.16, 0.08, { top: '#40545f', left: '#2a3a43', right: '#222f37' });
   });
   const planter = (x: number, y: number) => add(x, y, () => {
-    cbox(c, x, y, 0.9, 0.4, 0, 0.22, DARK);
+    cbox(c, x, y, 0.8, 0.36, 0, 0.16, DARK);
     const r = seeded(Math.round(x * 91 + y * 37));
-    for (let i = 0; i < 16; i++) {
-      const [px, py] = iso(x - 0.4 + r() * 0.8, y - 0.14 + r() * 0.28, 0.22);
-      c.strokeStyle = `rgba(${60 + r() * 50},${190 + r() * 65},${130 + r() * 40},.8)`; c.lineWidth = 1.5;
-      c.beginPath(); c.moveTo(px, py); c.quadraticCurveTo(px + (r() - 0.5) * 8, py - 8, px + (r() - 0.5) * 14, py - 10 - r() * 8); c.stroke();
+    for (let i = 0; i < 14; i++) {
+      const [px, py] = iso(x - 0.35 + r() * 0.7, y - 0.12 + r() * 0.24, 0.16);
+      c.strokeStyle = `rgba(${50 + r() * 30},${120 + r() * 40},${90 + r() * 30},.8)`; c.lineWidth = 1.4;
+      c.beginPath(); c.moveTo(px, py); c.quadraticCurveTo(px + (r() - 0.5) * 6, py - 5, px + (r() - 0.5) * 10, py - 6 - r() * 5); c.stroke();
     }
-    LAMPS.push({ x, y, z: 0.4, color: C.phosphor, r: 34, kind: 'steady', ph: x });
   });
-  const rack = (x: number, y: number, turn = false) => add(x, y, () => {
-    const [w, d] = turn ? [0.46, 0.8] : [0.8, 0.46];
-    cbox(c, x, y, w, d, 0, 0.86, { top: '#1b2c36', left: '#0d1920', right: '#0a1318', edge: 'rgba(120,200,235,.35)' });
-    // Přední panely s diodami na obou viditelných stěnách.
-    const leds = (len: number) => {
-      for (let row = 0; row < 6; row++) {
-        c.fillStyle = 'rgba(99,210,255,.10)'; c.fillRect(0.06, -0.78 + row * 0.13, len - 0.12, 0.085);
-        for (let k = 0; k < 5; k++) if (rnd() > 0.45) { c.fillStyle = rnd() > 0.5 ? rgba(C.phosphor, 0.85) : rgba(C.azure, 0.85); c.fillRect(0.1 + k * ((len - 0.2) / 5), -0.75 + row * 0.13, 0.045, 0.03); }
-      }
-
-    };
-    onWall(c, 'x', x - w / 2, y + d / 2, 0, () => leds(w));
-    onWall(c, 'y', x + w / 2, y + d / 2, 0, () => leds(d));
-    for (let k = 0; k < 3; k++) LAMPS.push({ x: x - w / 2 + rnd() * w, y: y + d / 2, z: 0.15 + rnd() * 0.6, color: rnd() > 0.5 ? C.phosphor : C.azure, r: 7, kind: 'led', ph: rnd() * 100 });
+  const rack = (x: number, y: number, turn: boolean, col: string) => add(x, y, () => {
+    const [w, d] = turn ? [0.5, 0.86] : [0.86, 0.5];
+    cbox(c, x, y, w, d, 0, 0.32, STEEL);
+    for (let k = 0; k < 4; k++) { const a = (k - 1.5) * 0.18, p = turn ? iso(x + w / 2, y + a, 0.16) : iso(x + a, y + d / 2, 0.16); c.fillStyle = rgba(col, 0.75); c.fillRect(p[0] - 1.5, p[1] - 3, 3, 6); }
   });
-  const tank = (x: number, y: number, col = C.azure) => add(x, y, () => {
-    cylinder(c, x, y, 0.3, 0, 0.14, ['#22343f', '#31495a', '#0d171d'], '#16242e');
-    cylinder(c, x, y, 0.24, 0.14, 0.74, [rgba(col, 0.28), rgba(col, 0.5), rgba(col, 0.14)], rgba(col, 0.3), rgba(col, 0.7));
-    const [px, py] = iso(x, y, 0.42);
-    c.fillStyle = 'rgba(2,14,20,.6)'; c.beginPath(); c.ellipse(px, py, 5, 12, 0, 0, 7); c.fill();
-    cylinder(c, x, y, 0.28, 0.74, 0.86, ['#22343f', '#3a5666', '#0d171d'], '#25394a', 'rgba(140,210,240,.4)');
-    LAMPS.push({ x, y, z: 0.45, color: col, r: 44, kind: 'tank', ph: x * 3 + y });
+  const tank = (x: number, y: number, col: string) => add(x, y, () => {
+    cylinder(c, x, y, 0.24, 0, 0.1, ['#1a2932', '#24363f', '#0d171d'], '#16242e');
+    cylinder(c, x, y, 0.19, 0.1, 0.36, [rgba(col, 0.16), rgba(col, 0.36), rgba(col, 0.1)], rgba(col, 0.3), rgba(col, 0.5));
   });
   const bench = (x: number, y: number) => add(x, y, () => {
-    cbox(c, x, y, 1.1, 0.46, 0, 0.36, STEEL);
-    poly(c, [iso(x - 0.35, y - 0.05, 0.36), iso(x + 0.05, y - 0.05, 0.36), iso(x + 0.05, y - 0.1, 0.68), iso(x - 0.35, y - 0.1, 0.68)], rgba(C.azure, 0.5), rgba(C.azure, 0.9));
-    cbox(c, x + 0.34, y, 0.18, 0.2, 0.36, 0.16, DARK);
-    cylinder(c, x + 0.15, y + 0.1, 0.06, 0.36, 0.5, ['#2d6d7d', '#6fd0e6', '#1c4754'], rgba(C.phosphor, 0.6));
-    LAMPS.push({ x: x - 0.15, y, z: 0.5, color: C.azure, r: 34, kind: 'flicker', ph: x * 7 });
+    cbox(c, x, y, 1, 0.42, 0, 0.24, STEEL);
+    poly(c, [iso(x - 0.3, y - 0.06, 0.24), iso(x, y - 0.06, 0.24), iso(x, y - 0.1, 0.44), iso(x - 0.3, y - 0.1, 0.44)], rgba(C.azure, 0.28), rgba(C.azure, 0.5));
   });
   const turbine = (x: number, y: number) => add(x, y, () => {
-    cylinder(c, x, y, 0.46, 0, 0.2, ['#1a2932', '#2d4450', '#0b1419'], '#14212a', 'rgba(120,190,220,.3)');
-    cylinder(c, x, y, 0.36, 0.2, 0.66, ['#20323d', '#46616f', '#0e1a21'], '#1b2c36', 'rgba(140,210,240,.45)');
-    for (const z of [0.32, 0.48]) ellipse(c, x, y, z, 0.365, null, 'rgba(0,0,0,.55)', 2, 0, Math.PI);
-    ellipse(c, x, y, 0.66, 0.2, '#05090c', rgba(C.azure, 0.5));
-    LAMPS.push({ x, y, z: 0.7, color: C.azure, r: 30, kind: 'steady', ph: y });
-  });
-  const pipes = (x: number, y0: number, y1: number) => add(x, (y0 + y1) / 2 - 1, () => {
-    for (let j = 0; j < 3; j++) for (const [col, w] of [['#0a1318', 9], ['#2b4452', 6], ['#527183', 1.4]] as const) {
-      c.strokeStyle = col; c.lineWidth = w;
-      c.beginPath(); c.moveTo(...iso(x + j * 0.22, y0, 0.12)); c.lineTo(...iso(x + j * 0.22, y1, 0.12)); c.stroke();
-    }
-  });
-  const console_ = (x: number, y: number) => add(x, y, () => {
-    cbox(c, x, y, 0.5, 0.34, 0, 0.38, STEEL);
-    poly(c, [iso(x - 0.25, y + 0.17, 0.38), iso(x + 0.25, y + 0.17, 0.38), iso(x + 0.25, y - 0.12, 0.56), iso(x - 0.25, y - 0.12, 0.56)], rgba(C.phosphor, 0.35), rgba(C.phosphor, 0.8));
-    LAMPS.push({ x, y, z: 0.5, color: C.phosphor, r: 26, kind: 'flicker', ph: x + y });
+    cylinder(c, x, y, 0.42, 0, 0.12, ['#16242c', '#24363f', '#0b1419'], '#14212a', 'rgba(120,190,220,.2)');
+    cylinder(c, x, y, 0.33, 0.12, 0.34, ['#1a2a33', '#30464f', '#0e1a21'], '#1b2c36', 'rgba(140,210,240,.3)');
+    ellipse(c, x, y, 0.34, 0.18, '#05090c', rgba(C.azure, 0.3));
   });
 
-  // Nouzová kabina
-  crate(1.5, 14.9); crate(1.5, 15.5, 0.34); console_(3.7, 15.2); locker(1.35, 16.6); crate(3.8, 16.9, 0.36);
-  // Sektor 1: ubikace (vně), archiv (uvnitř)
-  for (let i = 0; i < 4; i++) { const y = 5.7 + i * 1.9; if (i === 2) planter(1.35, y); else bed(1.35, y); locker(1.2, y + 0.85); }
-  for (let i = 0; i < 6; i++) rack(3.65, 5.6 + i * 1.22, true);
-  // Sektor 2: laboratoře a vzorky
-  for (let i = 0; i < 4; i++) { bench(8.3 + i * 1.95, 1.35); tank(9.3 + i * 1.95, 1.6); }
-  for (let i = 0; i < 5; i++) { if (i % 2) tank(8.2 + i * 1.5, 3.75, C.phosphor); else rack(8.2 + i * 1.5, 3.75); }
-  // Sektor 3: strojovna
-  for (let i = 0; i < 4; i++) turbine(20.65, 6.2 + i * 2.2);
-  pipes(20.45, 6.7, 7.9); pipes(20.45, 11.1, 12.3);
-  for (let i = 0; i < 6; i++) { if (i === 3) crate(18.35, 6 + i * 1.35, 0.5); else rack(18.35, 6 + i * 1.35, true); }
-  // Předsíň a spojky
-  console_(16.2, 15.95 + 0.25); crate(12.6, 16.1, 0.3); crate(19.95, 17.1, 0.3); locker(5.4, 2.02); crate(17.0, 3.2, 0.3);
+  crate(1.35, 14.6); crate(3.85, 17.1, 0.3); crate(3.85, 15.1, 0.3);
+  bed(1.5, 6.9); bed(1.5, 5.8); planter(1.5, 4.7);
+  rack(3.52, 6.6, true, KINDS[0].color); rack(3.52, 5.4, true, KINDS[0].color);
+  bench(13.2, 1.6); bench(14.6, 1.6);
+  tank(12.6, 3.62, KINDS[1].color); rack(13.6, 3.62, false, KINDS[1].color); tank(14.6, 3.62, KINDS[1].color);
+  turbine(20.5, 11.2); turbine(20.5, 12.5);
+  rack(18.5, 11, true, KINDS[2].color); rack(18.5, 12.3, true, KINDS[2].color);
 }
 
 function corePlatform(c: Ctx) {
@@ -328,68 +342,40 @@ function corePlatform(c: Ctx) {
   for (const q of [3.1, 2.55, 2]) ellipse(c, x, y, 0, q, null, rgba(C.azure, 0.22), q === 2.55 ? 4 : 1.2);
 }
 
-function reactor(c: Ctx, add: Add) {
+function reactor(c: Ctx, add: Add, scale: number) {
   const { x, y } = CORE;
   // Pylony kolem reaktoru
   for (let k = 0; k < 6; k++) {
     const a = (k / 6) * Math.PI * 2 + 0.35, px = x + Math.cos(a) * 2.75, py = y + Math.sin(a) * 2.75;
     if (Math.abs(px - 11) < 0.9 && py > 12) continue;
     add(px, py, () => {
-      cbox(c, px, py, 0.5, 0.5, 0, 0.3, DARK);
-      cbox(c, px, py, 0.26, 0.26, 0.3, 1.0, STEEL);
-      cbox(c, px, py, 0.32, 0.32, 1.3, 0.14, { top: rgba(C.azure, 0.9), left: rgba(C.azure, 0.5), right: rgba(C.azure, 0.35) });
-      LAMPS.push({ x: px, y: py, z: 1.4, color: C.azure, r: 40, kind: 'steady', ph: k });
+      cbox(c, px, py, 0.46, 0.46, 0, 0.22, DARK);
+      cbox(c, px, py, 0.22, 0.22, 0.22, 0.55, STEEL);
+      cbox(c, px, py, 0.28, 0.28, 0.77, 0.12, { top: rgba(C.azure, 0.9), left: rgba(C.azure, 0.5), right: rgba(C.azure, 0.35) });
+      LAMPS.push({ x: px, y: py, z: 0.9, color: C.azure, r: 34, a: 0.35 });
     });
   }
   add(x, y, () => {
-    cylinder(c, x, y, 1.5, 0, 0.25, ['#1a2b35', '#304b5a', '#0b141a'], '#0f1c24', rgba(C.azure, 0.5));
-    cylinder(c, x, y, 1.15, 0.25, 0.55, ['#182832', '#37545f', '#0a1216'], '#0a151b', rgba(C.azure, 0.7));
-    cylinder(c, x, y, 0.8, 0.55, 0.8, ['#213541', '#446472', '#0d171d'], '#02090d', rgba(C.azure, 0.9));
+    cylinder(c, x, y, 1.5, 0, 0.16, ['#1a2b35', '#304b5a', '#0b141a'], '#0f1c24', rgba(C.azure, 0.5));
+    cylinder(c, x, y, 1.15, 0.16, 0.34, ['#182832', '#37545f', '#0a1216'], '#0a151b', rgba(C.azure, 0.7));
+    cylinder(c, x, y, 0.8, 0.34, 0.5, ['#213541', '#446472', '#0d171d'], '#02090d', rgba(C.azure, 0.9));
+    // Jádro: nejjasnější místo na celém plánu.
+    const [cx, cy] = iso(x, y, ORB), [bx, by] = iso(x, y, 0.5), R = 30;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    const g = c.createLinearGradient(0, by, 0, by - 190);
+    g.addColorStop(0, rgba(C.azure, 0.5)); g.addColorStop(1, rgba(C.azure, 0));
+    c.fillStyle = g;
+    c.filter = `blur(${10 * scale}px)`;
+    c.beginPath(); c.ellipse(bx, by, 40, 16, 0, 0, Math.PI); c.lineTo(bx - 34, by - 190); c.lineTo(bx + 34, by - 190); c.closePath(); c.fill();
+    c.filter = 'none';
+    for (const [q, r, z] of [[0, 1.15, 0.8], [1, 1.5, 0.5], [2, 1.9, 0.24]] as const) for (let j = 0; j < 3; j++) ellipse(c, x, y, z, r, null, rgba(C.azure, 0.75 - q * 0.15), 2.4 - q * 0.4, q + (j * Math.PI * 2) / 3, q + (j * Math.PI * 2) / 3 + 1.3);
+    drawGlow(c, C.azure, cx, cy, 150, 0.55); drawGlow(c, C.azure, cx, cy, 70, 0.8); drawGlow(c, C.ice, cx, cy, 34, 1);
+    c.restore();
+    c.strokeStyle = rgba(C.ice, 0.9); c.lineWidth = 1.3;
+    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke();
+    for (const q of [0.3, 0.72]) { c.beginPath(); c.ellipse(cx, cy, q * R, R, 0, 0, 7); c.stroke(); }
+    for (const q of [-0.5, 0, 0.5]) { const w = Math.sqrt(1 - q * q) * R; c.beginPath(); c.ellipse(cx, cy + q * R, w, w * 0.34, 0, 0, 7); c.stroke(); }
   });
-}
-
-function pad(c: Ctx, n: MapNode) {
-  const col = TYPE_COLOR[n.type];
-  const big = n.type === 'junction' || n.type === 'start' || n.type === 'core';
-  const s = big ? 0.56 : 0.43, h = 0.11, k = 0.14;
-  const ring = (z: number, e = 0): Pt[] => {
-    const a = s - e, b = a - k;
-    return ([[-b, -a], [b, -a], [a, -b], [a, b], [b, a], [-b, a], [-a, b], [-a, -b]] as Pt[]).map(([dx, dy]) => iso(n.x + dx, n.y + dy, z));
-  };
-  c.save(); c.globalAlpha = 0.6; poly(c, ring(-0.06, -0.06), '#000'); c.restore();
-  poly(c, ring(0), '#0a1216');
-  const lo = ring(0), hi = ring(h);
-  for (const i of [2, 3, 4, 5, 6]) poly(c, [lo[i], lo[(i + 1) % 8], hi[(i + 1) % 8], hi[i]], i < 4 ? '#16262f' : '#1e333e');
-  const [px, py] = iso(n.x, n.y, h);
-  const g = c.createRadialGradient(px, py, 2, px, py, U * 0.75);
-  g.addColorStop(0, rgba(col, 0.7)); g.addColorStop(1, rgba(col, 0.22));
-  poly(c, hi, '#101c23'); poly(c, hi, g, rgba(col, n.type === 'corridor' ? 0.55 : 0.95), 1.5);
-  poly(c, ring(h, 0.09), null, rgba(col, 0.28), 0.8);
-  onFloor(c, n.x, n.y, h, () => {
-    c.lineWidth = 0.045; c.strokeStyle = rgba(col, 0.9); c.fillStyle = rgba(col, 0.9); c.lineCap = 'round';
-    const L = (...p: number[]) => { c.beginPath(); for (let i = 0; i < p.length; i += 2) (i ? c.lineTo(p[i], p[i + 1]) : c.moveTo(p[i], p[i + 1])); c.stroke(); };
-    switch (n.type) {
-      case 'corridor': c.globalAlpha = 0.6; L(-0.1, 0, 0.1, 0); L(0, -0.1, 0, 0.1); break;
-      case 'power': c.beginPath(); c.moveTo(0.05, -0.24); c.lineTo(-0.14, 0.05); c.lineTo(0, 0.05); c.lineTo(-0.05, 0.24); c.lineTo(0.14, -0.05); c.lineTo(0, -0.05); c.closePath(); c.fill(); break;
-      case 'terminal': L(-0.2, -0.14, -0.04, 0, -0.2, 0.14); L(0.02, 0.14, 0.2, 0.14); break;
-      case 'fragment': L(0, -0.2, 0.2, 0, 0, 0.2, -0.2, 0, 0, -0.2); c.fillRect(-0.06, -0.06, 0.12, 0.12); break;
-      case 'interference': for (let i = -2; i <= 2; i++) L(-0.2 + (i % 2) * 0.05, i * 0.09, 0.2 - Math.abs(i) * 0.06, i * 0.09); break;
-      case 'dock': c.beginPath(); c.arc(0, 0, 0.17, 0, 7); c.stroke(); for (let i = 0; i < 6; i++) { const a = (i * Math.PI) / 3; L(Math.cos(a) * 0.17, Math.sin(a) * 0.17, Math.cos(a) * 0.25, Math.sin(a) * 0.25); } break;
-      case 'junction': for (const t of n.next) { const m = NODES[t], a = Math.atan2(m.y - n.y, m.x - n.x); c.save(); c.rotate(a); L(0.16, -0.1, 0.28, 0, 0.16, 0.1); c.restore(); } c.beginPath(); c.arc(0, 0, 0.07, 0, 7); c.fill(); break;
-      case 'start': c.beginPath(); c.arc(0, 0, 0.24, 0, 7); c.stroke(); L(0, -0.24, 0, -0.1); L(0, 0.24, 0, 0.1); L(-0.24, 0, -0.1, 0); L(0.24, 0, 0.1, 0); break;
-      case 'core': c.beginPath(); c.arc(0, 0, 0.3, 0, 7); c.stroke(); c.beginPath(); c.arc(0, 0, 0.14, 0, 7); c.fill(); break;
-    }
-  });
-  // Terminál má na okraji malý pult.
-  if (n.type === 'terminal') {
-    const x = n.x - 0.28, y = n.y - 0.28;
-    cbox(c, x, y, 0.3, 0.16, h, 0.26, STEEL);
-    poly(c, [iso(x - 0.14, y + 0.09, h + 0.28), iso(x + 0.14, y + 0.09, h + 0.28), iso(x + 0.14, y, h + 0.5), iso(x - 0.14, y, h + 0.5)], rgba(C.azure, 0.55), C.azure);
-  }
-  if (n.type === 'dock') {
-    for (const [dx, dy] of [[-0.36, 0.1], [0.1, -0.36]]) cbox(c, n.x + dx, n.y + dy, 0.1, 0.1, h, 0.5, { top: '#4fe0d0', left: '#1c3a3f', right: '#12282c' });
-  }
-  if (n.type === 'interference') {
-    cbox(c, n.x - 0.3, n.y - 0.3, 0.12, 0.12, h, 0.4, { top: C.danger, left: '#3a1518', right: '#240c0e' });
-  }
+  for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2; LAMPS.push({ x: x + Math.cos(a) * 3.1, y: y + Math.sin(a) * 3.1, z: 0, color: C.azure, r: 8, a: 0.6 }); }
 }

@@ -189,10 +189,23 @@ describe('zásilky, karty a duely', () => {
     const x = run({ ...newSession(g), state: { ...g, phase: 'duel', duel: 1 }, past: [g] }, { t: 'duel', go: true }).session;
     expect(x.past).toEqual([]);
   });
-  it('přetaktování přidá pole za energii, jen jednou za tah', () => {
-    const s = run1(at('H1-1', [1, 1], { energy: 7 }), { t: 'overclock' });
-    expect(legalCommands(s).some(c => c.t === 'overclock')).toBe(false);
-    expect(run1(s, move()).players[0].node).toBe('H1-3');
+  it('přetaktování přidá pole za energii, nejvýš dvakrát za tah', () => {
+    const once = run1(at('H1-1', [1, 1], { energy: 10 }), { t: 'overclock' });
+    expect(run1(once, move()).players[0].node).toBe('H1-3');
+    const twice = run1(once, { t: 'overclock' });
+    expect(legalCommands(twice).some(c => c.t === 'overclock')).toBe(false);
+    expect(run1(twice, move()).players[0].node).toBe('H1-4');
+  });
+  it('s plnou rukou zásilka zůstane na poli', () => {
+    const crate = { node: 'H1-2', card: 'emp' as const };
+    const s = run1(at('H1-1', [1, 1], { cards: ['key', 'emp', 'boost'] }, { crates: [crate] }), move());
+    expect(s.crates).toEqual([crate]);
+    expect(s.players[0].cards.length).toBe(3);
+  });
+  it('příchod do Jádra s prázdnou nebere prémii za první nahrání', () => {
+    const s = run1(at('L4-2', [1, 1]), move());
+    expect(s.players[0].score).toBe(RULES.descent);
+    expect(s.firstUpload).toBe(null);
   });
   it('terminály se při dalších sestupech mění a vždy existují', () => {
     for (let n = 1; n <= 8; n++) for (let d = 0; d < 30; d++) expect(TERMINALS[terminalFor(`t${n}`, d)]).toBeDefined();
