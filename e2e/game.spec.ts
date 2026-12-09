@@ -75,12 +75,16 @@ test('hod, přiřazení, zpět a znovu: kostky se nepřehodí', async ({ page })
   await id(page, 'assign-0').click();
   await ready(page);
   const energy = await id(page, 'energy-0').textContent();
+  const moves = page.locator('.log p', { hasText: 'pohyb' });
+  await expect(moves).toHaveCount(1);
   await id(page, 'undo').click();
   await expect(id(page, 'assign-0')).toBeVisible();
+  await expect(moves).toHaveCount(0);
   expect(await dice()).toEqual(before);
   await expect(id(page, 'energy-0')).toHaveText('2');
   await id(page, 'redo').click();
   await expect(id(page, 'energy-0')).toHaveText(energy!);
+  await expect(moves).toHaveCount(1);
 });
 
 test('kostka jde přetáhnout na pohyb i na energii', async ({ page }) => {

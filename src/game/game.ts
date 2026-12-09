@@ -17,7 +17,9 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* soukromý režim: hra běží dál, jen se neuloží */ } },
   del(k: string) { try { localStorage.removeItem(k); } catch { /* viz výše */ } },
 };
-interface Save { session: Session; log: LogLine[] }
+/** Kde v záznamu začal který krok a které kolo, aby Zpět smazalo i řádky vrácených tahů. */
+interface Marks { steps: number[]; rounds: number[]; undone: LogLine[][] }
+interface Save { session: Session; log: LogLine[]; marks?: Marks }
 function readSave(): Save | null {
   const s = store.get<Save>(SAVE);
   // Uložená hra z jiné verze mapy by odkazovala na neexistující pole.
@@ -36,6 +38,7 @@ class Game {
   skipping = false;
   banner: { player: number; id: number } | null = null;
   log: LogLine[] = [];
+  private marks: Marks = { steps: [], rounds: [], undone: [] };
   settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, ...store.get<Partial<Settings>>(SETTINGS) };
   board: Board | null = null;
   version = 0;
@@ -74,14 +77,21 @@ class Game {
   }
 
   start(o: GameOptions) {
-    this.load(newSession(createGame(o)), [{ id: ++this.lid, player: null, text: 'Nouzové napájení aktivní. Řídicí AI odpovídá.', tone: 'ai' }]);
+    const log: LogLine[] = [{ id: ++this.lid, player: null, text: 'Nouzové napájení aktivní. Řídicí AI odpovídá.', tone: 'ai' }];
+    this.load(newSession(createGame(o)), log, { steps: [], rounds: [this.lid], undone: [] });
   }
-  resume() { const s = readSave(); if (s) { this.lid = Math.max(0, ...s.log.map(l => l.id)); this.load(s.session, s.log); } }
-  private load(session: Session, log: LogLine[]) {
+  resume() {
+    const s = readSave();
+    if (!s) return;
+    const marks = s.marks ?? { steps: [], rounds: [], undone: [] };
+    this.lid = Math.max(0, ...s.log.map(l => l.id), ...marks.steps, ...marks.rounds);
+    this.load(s.session, s.log, marks);
+  }
+  private load(session: Session, log: LogLine[], marks: Marks) {
     startAudio();
     setSound(this.settings.sound);
     this.run++;
-    Object.assign(this, { session, view: session.state, log, busy: false, rolling: null, paused: false, skipping: false });
+    Object.assign(this, { session, view: session.state, log, marks, busy: false, rolling: null, paused: false, skipping: false });
     if (this.board) { this.board.paused = false; this.board.skipping = false; this.board.sync(session.state, true); this.board.resetView(); }
     this.showBanner(session.state.current);
     this.save();
@@ -97,7 +107,7 @@ class Game {
   private save() {
     if (!this.session) return;
     if (this.session.state.phase === 'over') store.del(SAVE);
-    else store.set(SAVE, { session: this.session, log: this.log });
+    else store.set(SAVE, { session: this.session, log: this.log, marks: this.marks });
   }
   private showBanner(player: number) {
     const id = ++this.lid;
@@ -123,9 +133,15 @@ class Game {
     if (!this.session || this.busy) return;
     const token = this.run;
     const { session, events } = run(this.session, c);
+    const before = this.lid, newRound = session.rounds !== this.session.rounds;
     this.session = session;
     this.busy = true;
     events.forEach(e => this.note(e, session.state));
+    this.marks = {
+      steps: session.past.length ? [...this.marks.steps, before] : [],
+      rounds: newRound ? [...this.marks.rounds, this.lid].slice(-session.rounds.length) : this.marks.rounds,
+      undone: [],
+    };
     this.save();
     this.emit();
     for (const e of events) {
@@ -157,9 +173,32 @@ class Game {
     await this.dispatch(chooseCommand(s, who as BotLevel));
   }
 
-  undo() { if (this.canUndo) this.jump(undo(this.session!)); }
-  redo() { if (this.canRedo) this.jump(redo(this.session!)); }
-  undoRound() { if (this.canUndoRound) { this.run++; this.jump(undoRound(this.session!)); this.say(null, 'Kolo vráceno. Náhoda si pamatuje, kostky padnou stejně.', 'ai'); this.emit(); void this.botTurn(); } }
+  undo() {
+    if (!this.canUndo) return;
+    const { steps, rounds, undone } = this.marks;
+    this.marks = { steps: steps.slice(0, -1), rounds, undone: [this.cutLog(steps.at(-1)), ...undone] };
+    this.jump(undo(this.session!));
+  }
+  redo() {
+    if (!this.canRedo) return;
+    const { steps, rounds, undone: [lines = [], ...undone] } = this.marks;
+    this.marks = { steps: [...steps, this.lid], rounds, undone };
+    this.log = [...this.log, ...lines.map(l => ({ ...l, id: ++this.lid }))].slice(-60);
+    this.jump(redo(this.session!));
+  }
+  /** Odřízne řádky záznamu novější než značka a vrátí je. */
+  private cutLog(mark: number | undefined): LogLine[] {
+    if (mark === undefined) return [];
+    const cut = this.log.filter(l => l.id > mark);
+    this.log = this.log.filter(l => l.id <= mark);
+    return cut;
+  }
+  undoRound() { if (this.canUndoRound) {
+    this.run++;
+    const rounds = this.marks.rounds.slice(0, -1);
+    this.cutLog(rounds.at(-1));
+    this.marks = { steps: [], rounds, undone: [] };
+    this.jump(undoRound(this.session!)); this.say(null, 'Kolo vráceno. Náhoda si pamatuje, kostky padnou stejně.', 'ai'); this.emit(); void this.botTurn(); } }
   private jump(x: Session) {
     sfx.relay();
     this.session = x;

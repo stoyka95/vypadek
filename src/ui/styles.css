@@ -136,21 +136,22 @@ input[role=switch]::after { content: ""; position: absolute; left: 3px; top: 3px
 input[role=switch]:checked { border-color: var(--phosphor); } input[role=switch]:checked::after { transform: translateX(20px); background: var(--phosphor); box-shadow: 0 0 10px var(--phosphor); }
 
 /* Úvod */
-.setup { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 430px); gap: 40px; align-items: end; padding: clamp(20px, 5vw, 72px); overflow: auto; background: linear-gradient(90deg, rgb(1 3 4 / .25), rgb(1 3 4 / .7)), linear-gradient(0deg, rgb(1 3 4 / .9), transparent 60%); }
-.title { align-self: end; }
+.setup { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 430px); gap: 40px; align-items: safe end; padding: clamp(20px, 5vw, 72px); overflow: auto; background: linear-gradient(90deg, rgb(1 3 4 / .25), rgb(1 3 4 / .7)), linear-gradient(0deg, rgb(1 3 4 / .9), transparent 60%); }
+.title { align-self: safe end; }
 .title h1 { font: 800 clamp(4.6rem, 14.5vw, 14rem)/.82 var(--stencil); letter-spacing: -.01em; color: var(--ice); text-shadow: 0 0 60px rgb(99 210 255 / .35); animation: boot 2.4s steps(1) both; }
 .sick { animation: sick 7s steps(1) infinite; }
 @keyframes boot { 0%, 12% { opacity: 0; } 13%, 18% { opacity: .5; } 19%, 34% { opacity: .1; } 35%, 41% { opacity: .8; } 42%, 50% { opacity: .35; } 51%, 100% { opacity: 1; } }
 @keyframes sick { 0%, 61% { opacity: 1; } 62% { opacity: .25; } 64% { opacity: .8; } 65% { opacity: .18; } 72% { opacity: .9; } 74%, 100% { opacity: 1; } }
 .title p { margin-top: 26px; max-width: 48ch; font-size: 1.08rem; color: var(--ice); text-shadow: 0 0 10px #000; }
-.crew { padding: 24px 26px 26px; display: grid; gap: 16px; align-self: end; }
+.crew { padding: 24px 26px 26px; display: grid; gap: 16px; align-self: safe end; }
 .crew legend { font: 800 1.6rem/1 var(--stencil); margin-bottom: 10px; padding: 0; }
-.row { display: grid; grid-template-columns: 12px minmax(0, 1fr) 146px 36px; align-items: center; gap: 8px; margin-bottom: 8px; } .row .tool { width: 36px; }
+.row { display: grid; grid-template-columns: 12px minmax(0, 1fr) 166px 36px; align-items: center; gap: 8px; margin-bottom: 8px; } .row .tool { width: 36px; }
 .add { background: none; border: 1px dashed var(--line); width: 100%; min-height: 40px; color: var(--dim); } .add:hover { color: var(--ice); border-color: var(--azure); }
 .check { display: flex; gap: 14px; align-items: center; cursor: pointer; } .check small { display: block; color: var(--dim); font-size: .8rem; }
 .btn.resume { border-color: var(--azure); }
+.btn.resume small { white-space: nowrap; }
 
-@media (max-width: 900px) { .setup { grid-template-columns: 1fr; align-items: start; align-content: end; gap: 22px; padding: 22px 16px; } .title p { margin-top: 12px; font-size: .95rem; } .title h1 { font-size: clamp(4rem, 23vw, 9rem); } .crew { width: 100%; max-width: 520px; } }
+@media (max-width: 900px) { .setup { grid-template-columns: 1fr; align-items: start; align-content: safe end; gap: 22px; padding: 22px 16px; } .title p { margin-top: 12px; font-size: .95rem; } .title h1 { font-size: clamp(4rem, 23vw, 9rem); } .crew { width: 100%; max-width: 520px; } }
 @media (max-width: 819px) {
   .topbar { padding: 4px 6px 4px 12px; } .brand { gap: 8px; } .brand-name { display: none; } .tool { width: 34px; height: 40px; } .sep { display: none; }
   #root .tool[data-testid="fit"], #root .tool[data-testid="redo"] { display: none; }
@@ -166,4 +167,4 @@ input[role=switch]:checked { border-color: var(--phosphor); } input[role=switch]
 @media (max-height: 720px) and (min-width: 820px) { .operators { top: 52px; gap: 3px; } .operator { padding-block: 3px; } .console { padding-block: 10px 12px; gap: 8px; } .setup { align-items: center; } }
 .reduced *, .reduced *::before, .reduced *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 .reduced .scan { display: none; }
-@media (max-width: 480px) { .row { grid-template-columns: 10px minmax(0, 1fr) 124px 30px; gap: 6px; } .row .tool { width: 30px; } .row select, .row input { padding: 6px; font-size: .88rem; } .crew { padding: 20px 18px; } }
+@media (max-width: 480px) { .row { grid-template-columns: 10px minmax(0, 1fr) 136px 30px; gap: 6px; } .row .tool { width: 30px; } .row select, .row input { padding: 6px; font-size: .88rem; } .crew { padding: 20px 18px; } }
