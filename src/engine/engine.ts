@@ -1,16 +1,17 @@
-import { AWARDS, CARD_IDS, CONTRACT, CONTRACTS, EVENTS, kindOfZone, type AwardId, type CardId, type EventId, type Metric } from './content';
+import { AWARDS, CARD_IDS, CONTRACT, CONTRACTS, EVENTS, kindOfZone, MISSION, MISSIONS, type AwardId, type CardId, type EventId, type Metric } from './content';
+import { findDeck } from './finds';
 import { CRATE_SPOTS, MAIN_ROUTE, MAP, NODES, SHAFTS, SHAFT_AT } from './map';
 import { nextRandom, rollInt } from './rng';
 import { TERMINALS, terminalFor } from './terminals';
 import type { Command, EnergyReason, FieldType, GameEvent, GameOptions, GameState, ModuleId, Player, Result, Source } from './types';
 
 /** Verze pravidel v záznamu hry. Zvýšit při každé změně, po které by staré záznamy dopadly jinak. */
-export const VERSION = 2;
+export const VERSION = 3;
 export const SHIFTS = 3;
 export const RULES = {
   startEnergy: [0, 3, 8, 12], power: 3, toll: 1, dockCost: 3, hand: 3, maxCrates: 3,
   data: 100, set: 200, descent: 150, first: 100, lastShift: 1.5,
-  comboStep: 10, comboMax: 5, award: 200, duel: 50, crate: 20, explore: 20, repair: 40, leftData: 50, leftEnergy: 5, noise: 2, clock: 3, clockMax: 2, cardCost: 4,
+  comboStep: 10, comboMax: 5, award: 200, duel: 50, crate: 20, explore: 20, repair: 40, leftData: 50, leftEnergy: 5, noise: 2, vault: 4, tube: 3, clock: 3, clockMax: 2, cardCost: 4,
 };
 export const MODULES: Record<ModuleId, { name: string; desc: string }> = {
   servo: { name: 'Servopohon', desc: '+1 k pohybu' },
@@ -26,11 +27,11 @@ export function createGame(o: GameOptions): GameState {
   const s: Draft = {
     seed: o.seed, rng: o.seed | 0, current: 0, round: 1, phase: 'roll', dice: null, moveDie: null, steps: 0,
     owners: {}, overseer: o.overseer ? { node: MAP.start, dark: [] } : null,
-    shift: 1, shiftLen: o.shiftLen ?? 14, firstUpload: null, crates: [], cardUsed: false, grabbed: false, clocked: 0, duel: null, event: null, forecast: null, lastEvent: null, awards: [], history: [],
+    shift: 1, shiftLen: o.shiftLen ?? 14, firstUpload: null, crates: [], cardUsed: false, grabbed: false, clocked: 0, duel: null, event: null, forecast: null, lastEvent: null, mission: { id: pickMission(o.seed, 1), winner: null }, emptied: [], found: [0, 0, 0], awards: [], history: [],
     players: o.players.map((p, id) => ({
       id, name: p.name, control: p.control, node: MAP.start, energy: RULES.startEnergy[id], cargo: [0, 0, 0], score: 0,
       tally: { data: 0, descents: 0, contracts: 0, combo: 0, awards: 0, duels: 0, explore: 0, finish: 0 },
-      modules: [], cards: [], stalled: false, boost: 0, combo: 0, lastField: 'start', descents: 0, tolls: 0, contracts: [], deck: [], deckAt: 0, done: 0, bag: [], stats: {},
+      modules: [], cards: [], stalled: false, boost: 0, combo: 0, lastField: 'start', descents: 0, tolls: 0, finds: [], contracts: [], deck: [], deckAt: 0, done: 0, bag: [], stats: {},
     })),
   };
   // Zakázky a zásilky mají vlastní losování, aby první hod zůstal tentýž jako seed.
@@ -41,6 +42,11 @@ export function createGame(o: GameOptions): GameState {
   s.awards = shuffle(s, Object.keys(AWARDS) as AwardId[]).slice(0, 2);
   for (let i = 0; i < 2; i++) dropCrate(s, []);
   return s;
+}
+/** Případ směny podle semínka hry; nelosuje se z kostek, aby je neposunul. */
+function pickMission(seed: number, shift: number): string {
+  const pool = MISSIONS.filter(m => m.shift === shift);
+  return pool[Math.abs(seed * 7 + shift * 13) % pool.length].id;
 }
 /** Hod z balíčku všech 36 dvojic. Nový se zamíchá, až když dojde. */
 function drawDice(s: Draft, p: Player): [number, number] {
@@ -70,9 +76,9 @@ export const hackCost = (s: GameState, shaft: string) => Math.max(1, SHAFTS[shaf
 export const moduleCost = (s: GameState) => Math.max(1, RULES.dockCost + s.players[s.current].modules.length - discount(s));
 export const terminalAt = (p: Player) => terminalFor(NODES[p.node].terminal!, p.descents);
 
-/** Typ pole po započtení polí, která zhasl Správce. */
+/** Typ pole teď: Správce pole zhasíná, vybraný trezor je do konce směny jen chodba. */
 export function fieldType(s: GameState, id: string): FieldType {
-  return s.overseer?.dark.includes(id) ? 'interference' : NODES[id].type;
+  return s.overseer?.dark.includes(id) ? 'interference' : s.emptied.includes(id) ? 'corridor' : NODES[id].type;
 }
 
 export const energyFromDie = (d: number) => Math.ceil(d / 2);
@@ -139,6 +145,7 @@ export function legalCommands(s: GameState): Command[] {
       return out;
     }
     case 'interference': return [{ t: 'resolveInterference', pay: true }, { t: 'resolveInterference', pay: false }];
+    case 'vault': return [{ t: 'vault', open: true }, { t: 'vault', open: false }];
     case 'duel': return [{ t: 'duel', go: true }, { t: 'duel', go: false }];
     case 'action':
       if (fieldType(s, p.node) === 'dock' && p.energy >= moduleCost(s))
@@ -207,8 +214,13 @@ export function apply(state: GameState, c: Command): Result {
       break;
     }
     case 'resolveInterference':
-      if (c.pay) { gain(p, -RULES.noise, 'interference', ev); award(p, RULES.repair, 'explore', 'oprava', ev); } else { p.stalled = true; ev.push({ e: 'stall', player: p.id }); }
+      if (c.pay) { gain(p, -RULES.noise, 'interference', ev); award(p, RULES.repair, 'explore', 'oprava', ev); bump(s, p, 'repair', 1, ev); } else { p.stalled = true; ev.push({ e: 'stall', player: p.id }); }
       ev.push({ e: 'interference', player: p.id, node: p.node, result: c.pay ? 'paid' : 'stalled' });
+      s.phase = 'action';
+      break;
+    case 'vault':
+      ev.push({ e: 'vault', player: p.id, node: p.node, result: c.open ? 'opened' : 'left' });
+      if (c.open) { gain(p, -RULES.vault, 'vault', ev); takeData(s, p, 2, p.node, ev); s.emptied = [...s.emptied, p.node]; bump(s, p, 'vault', 1, ev); }
       s.phase = 'action';
       break;
     case 'buyModule':
@@ -217,7 +229,7 @@ export function apply(state: GameState, c: Command): Result {
       bump(s, p, 'module', 1, ev);
       break;
     case 'duel': if (c.go) fight(s, p, ev); s.duel = null; s.phase = 'action'; land(s, p, ev); break;
-    case 'overclock': p.energy -= RULES.clock; p.boost++; s.clocked++; ev.push({ e: 'overclocked', player: p.id, cost: RULES.clock }); break;
+    case 'overclock': p.energy -= RULES.clock; p.boost++; s.clocked++; ev.push({ e: 'overclocked', player: p.id, cost: RULES.clock }); bump(s, p, 'clock', 1, ev); break;
     case 'buyCard': {
       p.energy -= RULES.cardCost;
       const card = CARD_IDS[pickInt(s, CARD_IDS.length)];
@@ -263,13 +275,25 @@ function bump(s: Draft, p: Player, metric: Metric, n: number, ev: GameEvent[]) {
     award(p, CONTRACT[c.id].points, 'contracts', 'zakázka', ev);
     drawContract(p);
   }
+  // Případ směny se počítá od začátku směny všem zároveň, body bere první.
+  const m = MISSION[s.mission.id];
+  if (s.mission.winner === null && m.metric === metric && (p.stats[metric] ?? 0) >= m.need) {
+    s.mission = { id: m.id, winner: p.id };
+    ev.push({ e: 'missionDone', player: p.id, id: m.id });
+    award(p, m.points, 'contracts', 'případ', ev);
+  }
 }
 function takeData(s: Draft, p: Player, n: number, node: string, ev: GameEvent[]) {
   const kind = kindOfZone(NODES[node].zone);
   const cargo: [number, number, number] = [...p.cargo];
   cargo[kind] += n;
   p.cargo = cargo;
-  ev.push({ e: 'fragment', player: p.id, delta: n, node, kind });
+  const deck = findDeck(s.seed, kind), finds = Array.from({ length: n }, (_, i) => deck[(s.found[kind] + i) % deck.length]);
+  const found: [number, number, number] = [...s.found];
+  found[kind] += n;
+  s.found = found;
+  p.finds = [...new Set([...p.finds, ...finds])];
+  ev.push({ e: 'fragment', player: p.id, delta: n, node, kind, finds });
   bump(s, p, 'fragment', n, ev);
   bump(s, p, `kind${kind}`, n, ev);
 }
@@ -285,6 +309,7 @@ function upload(s: Draft, p: Player, cargo: [number, number, number], remote: bo
   if (first) s.firstUpload = p.id;
   if (n) bump(s, p, 'uploaded', n, ev);
   if (!remote && n >= 3) bump(s, p, 'haul', 1, ev);
+  if (!remote && Math.min(...cargo)) bump(s, p, 'set', 1, ev);
 }
 /** Nejhojnější druhy dat napřed: to, co si nechá vzít nebo zazálohovat jako první. */
 function takeOut(cargo: readonly number[], n: number): [number, number, number] {
@@ -425,6 +450,17 @@ function walk(s: Draft, p: Player, ev: GameEvent[]) {
 
 function land(s: Draft, p: Player, ev: GameEvent[]) {
   const type = fieldType(s, p.node);
+  if (type === 'tube') {
+    // Potrubí vystřelí hráče dopředu; kde dopadne, tam pole normálně platí.
+    const from = p.node, path: string[] = [];
+    for (let i = 0, at = from; i < RULES.tube && NODES[at].next.length === 1; i++) path.push(at = NODES[at].next[0]);
+    ev.push({ e: 'tube', player: p.id, from, to: path[path.length - 1], path });
+    bump(s, p, 'tube', 1, ev);
+    bump(s, p, 'walk', path.length, ev);
+    for (const id of path) { p.node = id; openCrate(s, p, ev); }
+    land(s, p, ev);
+    return;
+  }
   // Série: každý tah jiné užitečné pole. Opakování, prázdná chodba nebo rušení ji přeruší.
   if (type === 'corridor' || type === 'junction' || (type === 'interference' && s.event?.id !== 'calm' && !p.modules.includes('shield'))) breakCombo(p, ev);
   else {
@@ -447,6 +483,10 @@ function land(s: Draft, p: Player, ev: GameEvent[]) {
       if (p.modules.includes('shield') || s.event?.id === 'calm') ev.push({ e: 'interference', player: p.id, node: p.node, result: 'shielded' });
       else if (p.energy >= RULES.noise) { s.phase = 'interference'; ev.push({ e: 'interference', player: p.id, node: p.node, result: 'prompt' }); }
       else { p.stalled = true; ev.push({ e: 'interference', player: p.id, node: p.node, result: 'stalled' }, { e: 'stall', player: p.id }); }
+      break;
+    case 'vault':
+      if (p.energy >= RULES.vault) { s.phase = 'vault'; ev.push({ e: 'vault', player: p.id, node: p.node, result: 'prompt' }); }
+      else { ev.push({ e: 'vault', player: p.id, node: p.node, result: 'poor' }); award(p, RULES.explore, 'explore', 'průzkum', ev); }
       break;
     case 'core': upload(s, p, [...p.cargo], false, ev); break;
   }
@@ -504,7 +544,8 @@ function closeShift(s: Draft, ev: GameEvent[]) {
   ev.push({ e: 'shiftEnded', shift: s.shift, awards: won, last });
   if (last) { s.phase = 'over'; ev.push({ e: 'gameOver' }); return; }
   s.shift++;
-  s.owners = {}; s.firstUpload = null;
+  s.owners = {}; s.emptied = []; s.firstUpload = null;
+  s.mission = { id: pickMission(s.seed, s.shift), winner: null };
   if (s.overseer) s.overseer = { node: MAP.start, dark: [] };
   s.awards = shuffle(s, Object.keys(AWARDS) as AwardId[]).slice(0, 2);
   for (const p of s.players) p.stats = {};

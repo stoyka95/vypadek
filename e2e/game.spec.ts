@@ -42,6 +42,7 @@ async function decide(page: Page, prefer: 'shaft' | 'archive' | 'main'): Promise
     case 'roll': for (const c of ['charge', 'magnet', 'backup']) if (await tryClick(`card-${c}`)) return true; await id(page, 'roll').click(); break;
     case 'assign': if (!(await tryClick('assign-1'))) await id(page, 'assign-0').click(); break;
     case 'branch': if (!(await tryClick(`branch-${prefer}`))) await id(page, 'branch-main').click(); break;
+    case 'vault': await id(page, 'vault-open').click(); break;
     case 'interference': await id(page, 'pay').click(); break;
     case 'terminal': if (!(await tryClick('option-A'))) await id(page, 'option-B').click(); break;
     case 'action': if (!(await tryClick('module-servo'))) await id(page, 'end-turn').click(); break;
@@ -157,7 +158,7 @@ test('pauza zastaví boty a hra přežije obnovení stránky', async ({ page }) 
   for (let n = 0; n < 12 && (await phase(page)) !== 'busy'; n++) await decide(page, 'main');
   await id(page, 'pause').click();
   await expect(id(page, 'paused')).toBeVisible();
-  const snap = () => page.evaluate(() => localStorage.getItem('vypadek.save.v2'));
+  const snap = () => page.evaluate(() => localStorage.getItem('vypadek.save.v3'));
   const a = await snap();
   await page.waitForTimeout(1500);
   expect(await snap()).toBe(a);
@@ -221,7 +222,7 @@ test('záznam hry jde stáhnout a obsahuje každý příkaz', async ({ page }) =
 test('návod projde všechny kroky a rádce radí', async ({ page }) => {
   await page.goto('/?seed=4');
   await id(page, 'guide').click();
-  for (let i = 0; i < 4; i++) await id(page, 'guide-next').click();
+  for (let i = 0; i < 5; i++) await id(page, 'guide-next').click();
   await id(page, 'guide-done').click();
   await expect(id(page, 'guide-dialog')).toHaveCount(0);
   await id(page, 'start').click();

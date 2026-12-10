@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { PLAYER_COLORS } from '../board/iso';
+import { PLAYER_COLORS } from '../board/theme';
 import type { Control, PlayerSetup } from '../engine/types';
 import { game } from '../game/game';
 import { startAudio } from '../game/audio';
 import { CONTROL } from './text';
-import { IconButton } from './Icon';
+import { FINDS } from '../engine/finds';
+import { profile } from '../game/profile';
+import { Icon, IconButton } from './Icon';
 import { HallOfFame } from './Score';
 
 export const LENGTHS = { short: { label: 'Rychlá, ~15 min', min: 15 }, normal: { label: 'Standardní, ~40 min', min: 40 }, long: { label: 'Dlouhá, ~60 min', min: 60 } } as const;
@@ -18,7 +20,7 @@ export function shiftLength(min: number, players: PlayerSetup[]): number {
 const NAMES = ['Operátor 1', 'Vega', 'Orlov', 'Iris'];
 const DEFAULT: PlayerSetup[] = [{ name: NAMES[0], control: 'human' }, { name: NAMES[1], control: 'normal' }, { name: NAMES[2], control: 'normal' }];
 
-export function Setup({ onGuide, onRules, onSettings }: { onGuide: () => void; onRules: () => void; onSettings: () => void }) {
+export function Setup({ onGuide, onRules, onSettings, onFinds }: { onFinds: () => void; onGuide: () => void; onRules: () => void; onSettings: () => void }) {
   const [players, setPlayers] = useState(DEFAULT);
   const [overseer, setOverseer] = useState(false);
   const [length, setLength] = useState<Length>('normal');
@@ -35,6 +37,7 @@ export function Setup({ onGuide, onRules, onSettings }: { onGuide: () => void; o
         <h1 aria-label="Výpadek"><span>VÝ</span><span className="sick">P</span><span>ADEK</span></h1>
         <p>Stanice běží na nouzový proud a její AI tvrdí, že je vše v pořádku. Sbírej data, nahrávej je v Jádru a nasbírej víc bodů než ostatní.</p>
         <HallOfFame />
+        <button type="button" className="btn slim finds-open" data-testid="finds-open" onClick={onFinds}><Icon name="photo" />Album nálezů<b>{profile().finds.length} z {FINDS.length}</b></button>
       </div>
       <form className="panel crew" onSubmit={e => { e.preventDefault(); start(); }}>
         {saved && <button type="button" className="btn resume" data-testid="resume" onClick={() => game.resume()}>Pokračovat v rozehrané hře<small>kolo {saved.session.state.round}</small></button>}

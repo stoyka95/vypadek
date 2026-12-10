@@ -28,6 +28,8 @@ function outcome(s: GameState, c: Command): string {
   const me = s.current, r = apply(s, c), p = r.state.players[me];
   if (r.events.some(e => e.e === 'uploaded')) return 'dojdeš do Jádra a nahraješ data';
   if (r.events.some(e => e.e === 'fragment')) return 'vezmeš data';
+  if (r.state.phase === 'vault') return 'dojdeš k trezoru';
+  if (r.events.some(e => e.e === 'tube')) return 'proletíš potrubím dál';
   if (r.events.some(e => e.e === 'crate')) return 'sebereš zásilku s kartou';
   if (r.state.phase === 'branch') return 'dojdeš na rozcestí a vybereš si cestu';
   if (r.state.phase === 'duel') return 'potkáš soupeře a můžeš ho vyzvat';
@@ -45,6 +47,7 @@ export function advise(s: GameState): Advice | null {
     case 'chooseBranch': { const n = NODES[c.to]; return { command: c, text: `Jdi ${n.route === 'archive' ? 'do archivu' : n.route === 'shaft' ? 'šachtou' : 'hlavní chodbou'}: ${outcome(s, c)}.` }; }
     case 'hackShaft': return { command: c, text: 'Odemkni šachtu, zkrátí ti cestu k Jádru.' };
     case 'resolveInterference': return { command: c, text: c.pay ? 'Zaplať, jinak příští tah stojíš.' : 'Počkej a ušetři energii.' };
+    case 'vault': return { command: c, text: c.open ? 'Otevři trezor, dvoje data se vyplatí.' : 'Nech ho být, energii teď potřebuješ jinde.' };
     case 'buyModule': return { command: c, text: `Kup vylepšení ${MODULES[c.module].name.toLowerCase()}, platí do konce hry.` };
     case 'buyCard': return { command: c, text: 'Kup kartu, energie máš dost.' };
     case 'duel': return { command: c, text: c.go ? 'Vyzvi ho na duel, vyplatí se to.' : 'Nech ho být, duel se teď nevyplatí.' };

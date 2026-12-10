@@ -9,8 +9,13 @@ const P: Record<string, string> = {
   core: 'M10 3h4v7h5l-7 7-7-7h5zM4 20h16', home: 'M3 12 12 4l9 8h-3v8H6v-8z', screen: 'M4 5h16v11H4zM8 20h8M7 9h7M7 12h10',
   cog: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.200 2.200M16.200 16.200l2.200 2.200M18.400 5.600l-2.200 2.200M7.800 16.200l-2.200 2.200',
   noise: 'M12 4 2.500 20h19zM12 10v4.500M12 17v.2', fork: 'M12 21v-8M12 13 5 5M12 13l7-8M5 9.500V5h4.500M14.500 5H19v4.500', dots: 'M4 12h3M10.500 12h3M17 12h3',
+  vault: 'M4 4h16v15H4zM6 19v2M18 19v2M12 8a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7M12 6v2M12 15v2M6.500 11.500h2M15.500 11.500h2', tube: 'M3 8h7a5 5 0 0 1 5 5v1M3 14h5M11 11l4 4 4-4M15 21h4',
+  photo: 'M4 4h16v16H4zM4 16l5-5 4 4 2.500-2.500L20 17M15.500 7.500a1.500 1.500 0 1 0 .1 0', wave: 'M4 9v6h4l5 4V5L8 9zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11', vial: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M7.500 15h9',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
   crate: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', list: 'M4 6h2M10 6h10M4 12h2M10 12h10M4 18h2M10 18h10', goal: 'M5 12l5 5 9-11', swords: 'M5 5l14 14M19 5 5 19',
 };
+/** Ikona podle druhu dat: obraz, zvuk, vzorek. */
+export const KIND_ICON = ['photo', 'wave', 'vial'] as const;
 export function Icon({ name }: { name: string }) {
   return <svg className={`icon icon-${name}`} viewBox="0 0 24 24" aria-hidden="true"><path d={P[name]} /></svg>;
 }

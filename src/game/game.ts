@@ -2,18 +2,19 @@ import { useSyncExternalStore } from 'react';
 import { createGame, isLegal, MODULES, SHIFTS } from '../engine/engine';
 import { chooseCommand } from '../engine/bots';
 import { NODES, SHAFTS } from '../engine/map';
-import { CARDS, CONTRACT, EVENTS, KINDS } from '../engine/content';
-import { BADGES, badgesFor, finishGame } from './profile';
+import { CARDS, CONTRACT, EVENTS, KINDS, MISSION } from '../engine/content';
+import { FIND } from '../engine/finds';
+import { addFinds, BADGES, badgesFor, finishGame } from './profile';
 import { canUndoRound, newSession, redo, run, Session, undo, undoRound } from '../engine/session';
 import { TERMINALS } from '../engine/terminals';
 import type { BotLevel, Command, GameEvent, GameOptions, GameState } from '../engine/types';
-import type { Board } from '../board/board';
+import type { Board, Graphics } from '../board/board';
 import { recorder } from './recorder';
 import { setSound, sfx, startAudio } from './audio';
 
 export interface LogLine { id: number; player: number | null; text: string; tone?: 'good' | 'bad' | 'ai'; /** Čí tah to byl a v kolikátém kole; podle toho se záznam skládá do skupin. */ turn?: { player: number; round: number } }
-export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean }
-const SAVE = 'vypadek.save.v2', SETTINGS = 'vypadek.settings.v1';
+export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean; follow: boolean; graphics: Graphics }
+const SAVE = 'vypadek.save.v3', SETTINGS = 'vypadek.settings.v1';
 
 const store = {
   get<T>(k: string): T | null { try { const s = localStorage.getItem(k); return s ? (JSON.parse(s) as T) : null; } catch { return null; } },
@@ -26,7 +27,7 @@ interface Save { session: Session; log: LogLine[]; marks?: Marks; logId?: string
 function readSave(): Save | null {
   const s = store.get<Save>(SAVE);
   // Uložená hra z jiné verze mapy by odkazovala na neexistující pole.
-  return s?.session?.state?.players?.every(p => NODES[p.node] && 'explore' in p.tally && 'bag' in p) ? s : null;
+  return s?.session?.state?.players?.every(p => NODES[p.node] && 'explore' in p.tally && 'finds' in p) ? s : null;
 }
 
 const prefersReduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -50,12 +51,17 @@ class Game {
   private turn: { player: number; round: number } | undefined;
   get shownLog(): LogLine[] { return this.revealed === Infinity ? this.log : this.log.filter(l => l.id <= this.revealed); }
   private marks: Marks = { steps: [], rounds: [], undone: [] };
-  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, advisor: true, ...store.get<Partial<Settings>>(SETTINGS) };
+  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, advisor: true, follow: true, graphics: 'auto', ...store.get<Partial<Settings>>(SETTINGS) };
   /** Vyhlášení směny čekající na potvrzení. */
   ceremony: Extract<GameEvent, { e: 'shiftEnded' }> | null = null;
   private ceremonyDone: (() => void) | null = null;
   /** Krátké oznámení uprostřed obrazovky. */
-  toast: { id: number; title: string; text: string; color?: string } | null = null;
+  toast: { id: number; title: string; text: string; color?: string; ms: number } | null = null;
+  private waiting: { title: string; text: string; color?: string; ms: number }[] = [];
+  /** Co člověk právě našel v datech; `fresh` jsou nálezy, které v albu ještě nebyly. */
+  found: { id: number; ids: string[]; fresh: string[] } | null = null;
+  /** Na začátku hry se představí případ směny. */
+  brief: number | null = null;
   board: Board | null = null;
   version = 0;
   private subs = new Set<() => void>();
@@ -94,12 +100,14 @@ class Game {
     this.board = b;
     if (!b) return;
     this.applySettings();
+    b.setGraphics(this.settings.graphics);
     b.paused = this.paused;
     b.sync(this.view, true);
   }
   private applySettings() {
     if (!this.board) return;
     this.board.reduced = this.settings.reduced;
+    this.board.follow = this.settings.follow;
     // Tahy botů běží svižněji, ať se na ně nečeká půl hry.
     const s = this.session?.state, bot = !!s && s.players[s.current].control !== 'human';
     this.board.speed = this.settings.speed * (bot ? 1.6 : 1);
@@ -108,6 +116,7 @@ class Game {
     this.settings = { ...this.settings, ...p };
     store.set(SETTINGS, this.settings);
     if (p.sound !== undefined) setSound(p.sound);
+    if (p.graphics) this.board?.setGraphics(p.graphics);
     this.applySettings();
     this.emit();
   }
@@ -115,7 +124,12 @@ class Game {
   start(o: GameOptions) {
     const log: LogLine[] = [{ id: ++this.lid, player: null, text: 'Nouzové napájení aktivní. Řídicí AI odpovídá.', tone: 'ai' }];
     this.load(newSession(createGame(o)), log, { steps: [], rounds: [this.lid], undone: [] });
+    const id = this.brief = ++this.lid;
+    this.emit();
+    setTimeout(() => { if (this.brief === id) this.closeBrief(); }, 11000);
   }
+  closeBrief() { this.brief = null; this.emit(); }
+  closeFound() { this.found = null; this.emit(); }
   resume() {
     const s = readSave();
     if (!s) return;
@@ -129,7 +143,7 @@ class Game {
     startAudio();
     setSound(this.settings.sound);
     this.run++;
-    Object.assign(this, { session, view: session.state, log, marks, busy: false, rolling: null, rolls: 0, tumbling: false, revealed: Infinity, paused: false, skipping: false, ceremony: null, ceremonyDone: null, toast: null });
+    Object.assign(this, { session, view: session.state, log, marks, busy: false, rolling: null, rolls: 0, tumbling: false, revealed: Infinity, paused: false, skipping: false, ceremony: null, ceremonyDone: null, toast: null, waiting: [], found: null, brief: null });
     if (this.board) { this.board.paused = false; this.board.skipping = false; this.board.sync(session.state, true); this.board.resetView(); }
     this.showBanner(session.state.current);
     this.save();
@@ -140,7 +154,7 @@ class Game {
     recorder.add({ k: 'note', t: recorder.now(), what: 'odchod do menu' });
     recorder.keep();
     this.run++;
-    Object.assign(this, { session: null, view: null, busy: false, rolling: null, tumbling: false, revealed: Infinity, paused: false, banner: null, skipping: false, ceremony: null, ceremonyDone: null, toast: null });
+    Object.assign(this, { session: null, view: null, busy: false, rolling: null, tumbling: false, revealed: Infinity, paused: false, banner: null, skipping: false, ceremony: null, ceremonyDone: null, toast: null, waiting: [], found: null, brief: null });
     if (this.board) { this.board.paused = false; this.board.sync(null); this.board.resetView(); }
     this.emit();
   }
@@ -193,6 +207,7 @@ class Game {
     this.emit();
     for (const [i, e] of events.entries()) {
       const rolled = e.e === 'diceRolled';
+      if (rolled) this.brief = null;
       if (rolled) { this.rolling = e.dice; this.rolls++; this.tumbling = !this.skipping; this.emit(); }
       if (e.e === 'turnStarted') { this.rolling = null; this.view = session.state; this.showBanner(e.player); this.emit(); }
       this.cheer(e, session.state);
@@ -226,19 +241,33 @@ class Game {
   }
   closeCeremony() { this.ceremonyDone?.(); }
   private say2(title: string, text: string, color?: string, ms = 3200) {
-    const id = ++this.lid;
-    this.toast = { id, title, text, color };
+    this.waiting = [...this.waiting, { title, text, color, ms }].slice(-3);
+    if (!this.toast) this.nextToast();
+  }
+  /** Oznámení jdou po jednom; když jich čeká víc, každé je na obrazovce kratší dobu. */
+  private nextToast() {
+    const x = this.waiting.shift(), id = ++this.lid;
+    const ms = !x ? 0 : this.waiting.length ? Math.min(x.ms, 2000) : x.ms;
+    this.toast = x ? { ...x, id, ms } : null;
     this.emit();
-    setTimeout(() => { if (this.toast?.id === id) { this.toast = null; this.emit(); } }, ms);
+    if (x) setTimeout(() => { if (this.toast?.id === id) this.nextToast(); }, ms);
   }
   private badge(id: string) { this.say(null, `Odznak: ${BADGES[id].name}`, 'good'); this.say2(`Odznak: ${BADGES[id].name}`, BADGES[id].desc, '#ffc24a', 4200); }
   /** Oznámení, která si zaslouží pozornost. */
   private cheer(e: GameEvent, s: GameState) {
     badgesFor(e, s).forEach(b => this.badge(b));
+    if (e.e === 'fragment' && e.finds.length && s.players[e.player].control === 'human') {
+      const id = ++this.lid;
+      this.found = { id, ids: e.finds, fresh: addFinds(e.finds) };
+      this.brief = null;
+      this.emit();
+      setTimeout(() => { if (this.found?.id === id) this.closeFound(); }, 7500);
+    }
     if (this.skipping) return;
     const n = 'player' in e ? s.players[e.player].name : '';
     if (e.e === 'uploaded' && e.points) this.say2(`+${e.points}`, `${n} nahrává data${e.sets ? ', úplná sbírka!' : ''}`, '#63d2ff');
-    if (e.e === 'contractDone') this.say2('Zakázka splněna', `${n}: ${CONTRACT[e.id].text} (+${CONTRACT[e.id].points})`, '#6dffb0');
+    if (e.e === 'contractDone') this.say2('Zakázka splněna', `${n}: ${CONTRACT[e.id].title} (+${CONTRACT[e.id].points})`, '#6dffb0');
+    if (e.e === 'missionDone') this.say2(`Případ vyřešen: ${MISSION[e.id].title}`, `${n} bere ${MISSION[e.id].points} bodů. ${MISSION[e.id].end}`, '#ffd36a', 5500);
     if (e.e === 'duelFought') this.say2(`Duel ${e.rolls[0]} : ${e.rolls[1]}`, e.won ? `${n} vítězí nad: ${s.players[e.rival].name}` : `${s.players[e.rival].name} se ubránil`, '#ff8a6a');
     if (e.e === 'forecast') this.say2('Předpověď', `Od kola ${(this.session?.state ?? s).round + 1}: ${EVENTS[e.id].name}. ${EVENTS[e.id].desc}`, EVENTS[e.id].color);
     if (e.e === 'stationEvent') this.say2(EVENTS[e.id].name, `${EVENTS[e.id].desc} Platí 2 kola.`, EVENTS[e.id].color);
@@ -325,12 +354,15 @@ class Game {
         break;
       case 'shaftHacked': this.say(e.player, `${n} odemyká: ${SHAFTS[e.shaft].name}`, 'good'); break;
       case 'tollPaid': this.say(e.player, `${n} platí mýtné, vybírá ${s.players[e.owner].name}`); break;
-      case 'fragment': this.say(e.player, `${n} získává ${KINDS[e.kind].name.toLowerCase()} +${e.delta}`, 'good'); break;
+      case 'fragment': this.say(e.player, `${n} bere data (${KINDS[e.kind].name.toLowerCase()}): ${e.finds.map(f => FIND[f].title).join(', ') || `+${e.delta}`}`, 'good'); break;
+      case 'vault': if (e.result === 'opened') this.say(e.player, `${n} otevírá trezor`, 'good'); if (e.result === 'left') this.say(e.player, `${n} nechává trezor být`); if (e.result === 'poor') this.say(e.player, `${n} nemá energii na trezor`, 'bad'); break;
+      case 'tube': this.say(e.player, `${n} letí potrubím o ${e.path.length} pole dál`, 'good'); break;
+      case 'missionDone': this.say(e.player, `${n} řeší případ: ${MISSION[e.id].title}`, 'good'); this.say(null, MISSION[e.id].end, 'ai'); break;
       case 'interference': if (e.result === 'paid') this.say(e.player, `${n} opravuje rušení`); if (e.result === 'stalled') this.say(e.player, `${n} uvázl v rušení`, 'bad'); if (e.result === 'shielded') this.say(e.player, `${n}: stínění drží`, 'good'); break;
       case 'terminalResolved': { const o = TERMINALS[e.terminal][e.option]; this.say(e.player, `${n}: ${o.label}`); this.say(null, o.after, 'ai'); break; }
       case 'moduleBought': this.say(e.player, `${n} montuje ${MODULES[e.module].name.toLowerCase()}`, 'good'); break;
       case 'uploaded': this.say(e.player, `${n} nahrává data za ${e.points} b.`, 'good'); break;
-      case 'contractDone': this.say(e.player, `${n} plní zakázku: ${CONTRACT[e.id].text}`, 'good'); break;
+      case 'contractDone': this.say(e.player, `${n} plní zakázku: ${CONTRACT[e.id].title}`, 'good'); break;
       case 'combo': if (e.n >= 3) this.say(e.player, `${n}: série ${e.n}×`, 'good'); break;
       case 'crate': this.say(e.player, e.card ? `${n} bere zásilku: ${CARDS[e.card].name}` : `${n} bere zásilku, ruka je plná`, 'good'); break;
       case 'cardPlayed': this.say(e.player, `${n} hraje: ${CARDS[e.card].name}${e.target === undefined ? '' : ' na: ' + s.players[e.target].name}`); break;

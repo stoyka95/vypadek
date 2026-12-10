@@ -1,5 +1,5 @@
-import { PLAYER_COLORS } from '../board/iso';
-import { AWARDS, CARDS, CONTRACT, EVENTS, type CardId, type Metric } from '../engine/content';
+import { PLAYER_COLORS } from '../board/theme';
+import { AWARDS, CARDS, CONTRACT, EVENTS, MISSION, type CardId, type Metric } from '../engine/content';
 import { cardCommands, load, ranking, RULES, SHIFTS } from '../engine/engine';
 import type { Command, GameState, Player, Source } from '../engine/types';
 import { game, useGame } from '../game/game';
@@ -29,28 +29,36 @@ export function ShiftBar({ s }: { s: GameState }) {
   );
 }
 
-/** Zakázky hráče a průběžný boj o vyznamenání. */
-export function Goals({ s }: { s: GameState }) {
-  const p = focus(s), you = solo(s);
+/** Případ směny, zakázky hráče a průběžný boj o vyznamenání. */
+export function Goals({ s, onOpen }: { s: GameState; onOpen: () => void }) {
+  const p = focus(s), you = solo(s), m = MISSION[s.mission.id], w = s.mission.winner;
   return (
-    <section className="goals" aria-label="Zakázky a vyznamenání" style={color(p.id)}>
-      <h2>Zakázky<small>{you ? 'úkoly za body' : p.name}</small></h2>
+    <section className="goals" aria-label="Úkoly" style={color(p.id)}>
+      <button className="case" onClick={onOpen} title={`${m.story} Klikni a otevře se spis.`} data-testid="mission">
+        <h2>Případ směny<small>+{m.points}</small></h2>
+        <b>{m.title}</b>
+        {w !== null ? <span className="won" style={color(w)}>Vyřešeno: <i>{you && w === p.id ? 'ty' : s.players[w].name}</i></span> : <>
+          <span>{m.text}</span>
+          <span className="heat">{s.players.map(q => { const have = Math.min(m.need, q.stats[m.metric] ?? 0); return <i key={q.id} style={color(q.id)} title={`${q.name}: ${have} z ${m.need}`}>{Array.from({ length: m.need }, (_, k) => <u key={k} className={k < have ? 'on' : ''} />)}</i>; })}</span>
+        </>}
+      </button>
+      <h2>{you ? 'Tvoje zakázky' : `Zakázky: ${p.name}`}</h2>
       <ul>{p.contracts.map(c => {
         const x = CONTRACT[c.id];
         return (
-          <li key={c.id} data-testid="contract">
-            <span>{x.text}</span><b>+{x.points}</b>
-            <span className="prog"><i className="bar"><i style={{ width: `${(c.have / x.need) * 100}%` }} /></i><em>{c.have} z {x.need}</em></span>
+          <li key={c.id} data-testid="contract" title={`${x.from}: „${x.story}“`}>
+            <span className="what"><b>{x.title}</b>{x.text}</span><span className="pays"><b>+{x.points}</b><em>{c.have} z {x.need}</em></span>
+            <i className="bar"><i style={{ width: `${(c.have / x.need) * 100}%` }} /></i>
           </li>
         );
       })}</ul>
-      <h2>Vyznamenání směny<small>+{RULES.award} bodů</small></h2>
+      <h2>Vyznamenání<small>+{RULES.award} na konci směny</small></h2>
       <ul className="race">{s.awards.map(id => {
         const has = (q: Player) => q.stats[id as Metric] ?? 0, best = Math.max(...s.players.map(has)), lead = s.players.filter(q => best && has(q) === best);
         return (
           <li key={id}>
             <span className="plain"><b>{AWARDS[id].name}</b> {AWARDS[id].desc}</span>
-            <em className="leads">{lead.length ? <>vede {lead.map(q => <i key={q.id} style={color(q.id)}>{you && q.id === p.id ? 'ty' : q.name}</i>)} ({best})</> : 'zatím nikdo'}{best > 0 && !lead.includes(p) && <>, {you ? 'ty' : p.name} {has(p)}</>}</em>
+            {lead.length > 0 && <em className="leads">vede {lead.map(q => <i key={q.id} style={color(q.id)}>{you && q.id === p.id ? 'ty' : q.name}</i>)} ({best}){!lead.includes(p) && <>, {you ? 'ty' : p.name} {has(p)}</>}</em>}
           </li>
         );
       })}</ul>
@@ -101,7 +109,7 @@ export function Hand({ s, advice }: { s: GameState; advice?: Command }) {
 export function Toast() {
   const { toast } = useGame();
   if (!toast) return null;
-  return <div className="toast" key={toast.id} role="status" style={{ ['--k' as string]: toast.color ?? 'var(--azure)' }}><b>{toast.title}</b><span>{toast.text}</span></div>;
+  return <div className="toast" key={toast.id} role="status" style={{ ['--k' as string]: toast.color ?? 'var(--azure)', animationDuration: `${toast.ms}ms` }}><b>{toast.title}</b><span>{toast.text}</span></div>;
 }
 
 /** Vyhlášení na konci směny. */
@@ -122,6 +130,7 @@ export function Ceremony() {
             <span>{i + 1}. {p.name}</span><i className="bar"><i style={{ width: `${(p.score / top) * 100}%` }} /></i><b>{pts(p.score)}</b>
           </li>
         ))}</ol>
+        <div className="next-case"><small>Další případ</small><b>{MISSION[s.mission.id].title}</b><p>{MISSION[s.mission.id].story}</p><span>{MISSION[s.mission.id].text}<em>+{MISSION[s.mission.id].points}</em></span></div>
         <p className="hint">{e.shift === SHIFTS - 1 ? 'Následuje poslední směna: nahraná data mají hodnotu 150 %.' : 'Poslední v pořadí dostává nouzový příděl: kartu a 4 energie.'}</p>
         <button className="btn primary" data-primary data-testid="next-shift" autoFocus onClick={() => g.closeCeremony()}>Začít další směnu</button>
       </div>

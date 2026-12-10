@@ -1,11 +1,12 @@
-import { TYPE_COLOR } from '../board/station';
+import { TYPE_COLOR } from '../board/theme';
 import { KINDS } from '../engine/content';
+import { KIND_STORY } from '../engine/finds';
 import { RULES } from '../engine/engine';
 import { FIELD } from './text';
-import { Icon, IconButton } from './Icon';
+import { Icon, IconButton, KIND_ICON } from './Icon';
 import type { FieldType } from '../engine/types';
 
-const ORDER: FieldType[] = ['fragment', 'core', 'power', 'terminal', 'dock', 'interference', 'junction', 'corridor'];
+const ORDER: FieldType[] = ['fragment', 'vault', 'core', 'power', 'tube', 'terminal', 'dock', 'interference', 'junction', 'corridor'];
 
 /** Co je co na plánu: ikona, jméno a jedna věta. */
 export function Legend({ onClose }: { onClose: () => void }) {
@@ -18,7 +19,7 @@ export function Legend({ onClose }: { onClose: () => void }) {
         <div style={{ ['--k' as string]: '#4fe0d0' }}><dt><Icon name="lock" />Šachta</dt><dd>Zamčená zkratka. Odemkneš ji energií.</dd></div>
       </dl>
       <h3>Sektory a jejich data</h3>
-      <ul>{KINDS.map((k, i) => <li key={k.name} style={{ ['--k' as string]: k.color }}><b>{i + 1}</b>{k.zone}<span><Icon name="gem" />{k.plural}</span></li>)}</ul>
+      <ul>{KINDS.map((k, i) => <li key={k.name} style={{ ['--k' as string]: k.color }}><b>{i + 1}</b>{k.zone}<span><Icon name={KIND_ICON[i]} />{k.plural}</span><small>{KIND_STORY[i].what}. {KIND_STORY[i].why}</small></li>)}</ul>
       <p className="hint">Od každého jeden najednou: +{RULES.set} bodů.</p>
     </aside>
   );

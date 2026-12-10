@@ -1,9 +1,9 @@
-import { PLAYER_COLORS } from '../board/iso';
+import { PLAYER_COLORS } from '../board/theme';
 import { KINDS, kindOfZone } from '../engine/content';
 import { haulValue, load } from '../engine/engine';
 import { distances, MAP, NODES } from '../engine/map';
 import type { GameState, Player } from '../engine/types';
-import { Hull, Icon } from './Icon';
+import { Hull, Icon, KIND_ICON } from './Icon';
 import { fields, focus, points } from './text';
 
 const toCore = distances(() => false);
@@ -24,7 +24,9 @@ export function Rail({ s }: { s: GameState }) {
   }
   return (
     <div className="rail">
-      <p className="goal"><Icon name="gem" /><span>{n ? <>{you ? 'Vezeš' : `${p.name} veze`} <b>data: {n}</b><span className="more">, v Jádru</span> za <b>{points(haulValue(s, p.cargo))}</b></> : <>{you ? 'Nevezeš' : `${p.name} neveze`} <b>žádná data</b><span className="more">. Leží v archivech.</span></>}</span></p>
+      <p className="goal" title="Data, která vezeš. Body za ně dostaneš až v Jádru."><span className="more">{you ? 'Vezeš' : `${p.name} veze`}</span>
+        <span className="slots3">{KINDS.map((k, x) => <i key={k.name} className={p.cargo[x] ? 'on' : ''} style={{ ['--k' as string]: k.color }} title={`${k.plural}: ${p.cargo[x]}`}><Icon name={KIND_ICON[x]} />{p.cargo[x]}</i>)}</span>
+        <span>{n ? <>v Jádru <b>{points(haulValue(s, p.cargo))}</b></> : <span className="more">žádná data</span>}</span></p>
       <div className="track" role="img" aria-label={`Cesta k Jádru. ${s.players.map(q => `${q.name}: ${q.node === MAP.core ? 'v Jádru' : `do Jádra ${fields(toCore[q.node])}`}`).join(', ')}.`}>
         <div className="cap"><div className="line">{here(MAP.start).map(q => <Mark key={q.id} s={s} q={q} />)}</div><span>Start</span></div>
         <div className="road">

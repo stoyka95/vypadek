@@ -1,6 +1,6 @@
 # Výpadek
 
-Desková hra pro 2 až 4 hráče v opuštěné výzkumné stanici. Hází se dvěma kostkami: jedna tě posune, druhá nabije. Sbíráš data, nahráváš je v Jádru a sestupuješ znovu; po třech směnách vyhrává nejvíc bodů. Délku jde zvolit: asi 15, 40 nebo 60 minut. Hraje se u jednoho zařízení (hot-seat) nebo proti botům, v prohlížeči i offline.
+Desková hra pro 2 až 4 hráče v opuštěné výzkumné stanici. Hází se dvěma kostkami: jedna tě posune, druhá nabije. Sbíráš data, nahráváš je v Jádru uprostřed a jdeš znovu; po třech směnách vyhrává nejvíc bodů. Každá směna má svůj případ a každá data jsou jeden z 24 nálezů, ze kterých se skládá příběh stanice. Délku jde zvolit: asi 15, 40 nebo 60 minut. Hraje se u jednoho zařízení (hot-seat) nebo proti botům, v prohlížeči i offline.
 
 Návrh hry je v [docs/design.md](docs/design.md), rozhodnutí a výsledky simulací v [docs/balance.md](docs/balance.md).
 
@@ -34,7 +34,7 @@ Myší nebo dotykem: kostku přetáhni na Pohyb či Energii, větev vyber v pult
 ## Jak je to postavené
 
 - `src/engine`: pravidla v čistém TypeScriptu bez UI. Stav je neměnný, příkaz vrací nový stav a seznam událostí, generátor náhody je součástí stavu.
-- `src/board`: vykreslení izometrické stanice na Canvas 2D, světla, částice a animace událostí.
+- `src/board`: stanice ve skutečném 3D (Three.js): mapa, roboti, kostky, částice a animace událostí. Popisky se kreslí na průhledné plátno nad ní. Kvalita se sama přizpůsobí počítači; bez WebGL se ukáže plochý plán.
 - `src/game`: propojení (fronta animací, pauza, boti, ukládání) a syntetizovaný zvuk.
 - `src/ui`: rozhraní v Reactu.
 

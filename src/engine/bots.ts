@@ -1,4 +1,4 @@
-import { CONTRACT } from './content';
+import { CONTRACT, MISSION } from './content';
 import { apply, cardCommands, hackCost, haulValue, legalCommands, load, RULES, totalRounds } from './engine';
 import { distances, MAP } from './map';
 import { nextRandom } from './rng';
@@ -34,6 +34,7 @@ export function evaluate(s: GameState, me: number, W: Style = TUNE[me] ?? WEIGHT
   v += Math.min(p.energy, 14) * W.energy + Math.max(0, p.energy - 14) * 3;
   v += Math.min(p.combo, RULES.comboMax) * 12 + p.cards.length * 35;
   for (const c of p.contracts) { const x = CONTRACT[c.id]; v += (x.points * W.contract * c.have) / x.need; }
+  if (s.mission.winner === null) { const m = MISSION[s.mission.id]; v += (m.points * 0.45 * Math.min(m.need, p.stats[m.metric] ?? 0)) / m.need; }
   for (const m of p.modules) v += VALUE[m] * Math.min(1, roundsLeft / 20);
   if (p.stalled) v -= W.step * 4 + 10;
   for (const o of Object.values(s.owners)) if (o === me) v += 12 * (s.players.length - 1);

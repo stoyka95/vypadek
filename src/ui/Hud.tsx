@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PLAYER_COLORS } from '../board/iso';
+import { PLAYER_COLORS } from '../board/theme';
 import { KINDS } from '../engine/content';
 import { load, MODULES, terminalAt } from '../engine/engine';
 import { SHAFTS } from '../engine/map';
@@ -7,17 +7,15 @@ import { describeEffect, TERMINALS } from '../engine/terminals';
 import type { GameState } from '../engine/types';
 import { sfx } from '../game/audio';
 import { game, useGame, type LogLine } from '../game/game';
-import { Hull, Icon } from './Icon';
+import { Hull, Icon, KIND_ICON } from './Icon';
 import { pts } from './Score';
 import { plural, solo } from './text';
 
 const color = (i: number) => ({ ['--pc' as string]: PLAYER_COLORS[i] });
 
-/** Pořadí podle bodů; se stejným počtem bodů je místo společné. */
-const place = (s: GameState, i: number) => 1 + s.players.filter(q => q.score > s.players[i].score).length;
 
 export function Operators({ s }: { s: GameState }) {
-  const started = s.players.some(p => p.score > 0), you = solo(s);
+  const you = solo(s);
   return (
     <ol className={`operators n${s.players.length}`} aria-label="Hráči">
       {s.players.map((p, i) => {
@@ -25,9 +23,9 @@ export function Operators({ s }: { s: GameState }) {
         const shafts = Object.entries(s.owners).filter(([, o]) => o === i).map(([x]) => x);
         const tags: { t: string; d: string; bad: boolean; icon?: string }[] = [
           ...(p.stalled ? [{ t: 'stojí', bad: true, d: 'Rušení nebo terminál: v dalším tahu se nepohne.' }] : []),
-          ...(p.boost ? [{ t: `pohyb ${p.boost > 0 ? '+' : '−'}${Math.abs(p.boost)}`, bad: p.boost < 0, d: 'Přičte se k příštímu hodu.' }] : []),
-          ...(p.combo >= 2 ? [{ t: `série ${p.combo}×`, bad: false, d: 'Tahy po sobě zakončené na různých užitečných polích. Každý další dává body navíc.' }] : []),
-          ...(p.modules.length ? [{ t: p.modules.length > 1 ? `${p.modules.length}` : MODULES[p.modules[0]].name, icon: 'cog' as const, bad: false, d: `Vylepšení: ${p.modules.map(m => `${MODULES[m].name} (${MODULES[m].desc})`).join(', ')}` }] : []),
+          ...(p.boost ? [{ t: `${p.boost > 0 ? '+' : '−'}${Math.abs(p.boost)}`, icon: 'move', bad: p.boost < 0, d: 'Pohyb: přičte se k příštímu hodu.' }] : []),
+          ...(p.combo >= 2 ? [{ t: `${p.combo}×`, icon: 'flag', bad: false, d: 'Série: tahy po sobě zakončené na různých užitečných polích. Každý další dává body navíc.' }] : []),
+          ...(p.modules.length ? [{ t: `${p.modules.length}`, icon: 'cog' as const, bad: false, d: `Vylepšení: ${p.modules.map(m => `${MODULES[m].name} (${MODULES[m].desc})`).join(', ')}` }] : []),
           ...(shafts.length ? [{ t: shafts.map(x => SHAFTS[x].name.replace('Šachta ', '')).join(' '), icon: 'open' as const, bad: false, d: `Odemčené šachty: ${shafts.map(x => SHAFTS[x].name).join(', ')}. Ostatní za průchod platí mýtné.` }] : []),
         ];
         return (
@@ -36,13 +34,12 @@ export function Operators({ s }: { s: GameState }) {
             <span className="name">{p.name}{you && p.control === 'human' && <em>ty</em>}</span>
             <b className="score"><span data-testid={`score-${i}`}>{pts(p.score)}</span><small>{plural(p.score, 'bod', 'body', 'bodů')}</small></b>
             <span className="stats">
-              <span className="stat energy" title="Energie: platí se jí za zkratky, vylepšení a pole navíc"><Icon name="bolt" /><b data-testid={`energy-${i}`}>{p.energy}</b><small>energie</small></span>
+              <span className="stat energy" title="Energie: platí se jí za zkratky, vylepšení a pole navíc"><Icon name="bolt" /><b data-testid={`energy-${i}`}>{p.energy}</b></span>
               <span className="stat data" title={`Veze: ${n ? KINDS.map((k, x) => (p.cargo[x] ? `${k.name.toLowerCase()} ${p.cargo[x]}×` : '')).filter(Boolean).join(', ') : 'nic'}`}>
-                {n ? KINDS.map((k, x) => p.cargo[x] > 0 && <i key={k.name} style={{ ['--k' as string]: k.color }}><Icon name="gem" /><b>{p.cargo[x]}</b></i>) : <i className="none"><Icon name="gem" /><b>0</b></i>}<small>data</small>
+                {KINDS.map((k, x) => <i key={k.name} className={p.cargo[x] ? '' : 'none'} style={{ ['--k' as string]: k.color }}><Icon name={KIND_ICON[x]} /><b>{p.cargo[x]}</b></i>)}
               </span>
-              {p.cards.length > 0 && <span className="stat cards" title="Karty v ruce"><Icon name="cards" /><b>{p.cards.length}</b><small>{plural(p.cards.length, 'karta', 'karty', 'karet')}</small></span>}
-            </span>
-            <span className="meta">{tags.map(t => <em key={t.d} className={t.bad ? 'bad' : ''} title={t.d} aria-label={t.icon ? t.d : undefined}>{t.icon && <Icon name={t.icon} />}{t.t}</em>)}{started && <span className="rank" title={`${place(s, i)}. místo`}>{place(s, i)}.{tags.length < 3 && ' místo'}</span>}</span>
+              {p.cards.length > 0 && <span className="stat cards" title="Karty v ruce"><Icon name="cards" /><b>{p.cards.length}</b></span>}
+            <span className="meta">{tags.map(t => <em key={t.d} className={t.bad ? 'bad' : ''} title={t.d} aria-label={t.icon ? t.d : undefined}>{t.icon && <Icon name={t.icon} />}{t.t}</em>)}</span></span>
           </li>
         );
       })}

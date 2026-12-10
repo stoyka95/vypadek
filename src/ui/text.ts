@@ -9,10 +9,12 @@ export const MODULE_SHORT: Record<ModuleId, string> = { servo: '+1 k pohybu', sh
 export const FIELD: Record<FieldType, { name: string; icon: string; desc: string }> = {
   fragment: { name: 'Data', icon: 'gem', desc: `Vezmeš je. V Jádru ${RULES.data} bodů za kus.` },
   core: { name: 'Jádro', icon: 'core', desc: `Cíl cesty: nahraješ data a ${RULES.descent} bodů navíc.` },
-  power: { name: 'Energie', icon: 'bolt', desc: `Napájecí uzel: +${RULES.power} energie.` },
+  power: { name: 'Energie', icon: 'bolt', desc: `Dobije ti ${RULES.power} energie.` },
   terminal: { name: 'Terminál', icon: 'screen', desc: 'Záznam, vybereš odpověď A, nebo B.' },
   dock: { name: 'Dok', icon: 'cog', desc: 'Nákup vylepšení a karet za energii.' },
   interference: { name: 'Rušení', icon: 'noise', desc: `Zaplať ${RULES.noise} energie (+${RULES.repair} bodů), jinak příště stojíš.` },
+  vault: { name: 'Trezor', icon: 'vault', desc: `Za ${RULES.vault} energie vezmeš rovnou 2 data. Kdo přijde dřív, ten ho vybere.` },
+  tube: { name: 'Potrubí', icon: 'tube', desc: `Vystřelí tě o ${RULES.tube} pole dopředu.` },
   junction: { name: 'Rozcestí', icon: 'fork', desc: 'Vybíráš cestu: chodba, archiv, šachta.' },
   corridor: { name: 'Chodba', icon: 'dots', desc: `+${RULES.explore} bodů za průzkum.` },
   start: { name: 'Start', icon: 'home', desc: 'Odtud se vyráží. Z Jádra se sem vracíš.' },

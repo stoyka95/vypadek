@@ -37,6 +37,7 @@ export function RulesDialog({ onClose, onGuide }: { onClose: () => void; onGuide
           <dt>Jádro</dt><dd>{RULES.descent} bodů za dojití. Kdo je tam ve směně první, má +{RULES.first}.</dd>
           <dt>Série</dt><dd>Konči několik tahů po sobě na užitečných polích, pokaždé jiných. Od druhého tahu 20 až 50 bodů za tah.</dd>
           <dt>Zakázky</dt><dd>Vždy máš dvě. Za splněnou 150 až 250 bodů a hned přijde nová.</dd>
+          <dt>Případ směny</dt><dd>Každá směna má jeden společný úkol. Body za něj dostane první, kdo ho splní: 300, v poslední směně 400.</dd>
           <dt>Vyznamenání</dt><dd>Na konci směny dvakrát +{RULES.award}. O co se hraje, víš předem.</dd>
           <dt>Poslední směna</dt><dd>Nahraná data mají hodnotu 150 %. Za nenahraná je na konci {RULES.leftData} bodů za kus.</dd>
         </dl>
@@ -46,6 +47,8 @@ export function RulesDialog({ onClose, onGuide }: { onClose: () => void; onGuide
           <dt className="terminal-f">Terminál</dt><dd>Záznam a volba A nebo B. Následky vidíš předem.</dd>
           <dt className="interference">Rušení</dt><dd>Zaplať {RULES.noise} energie a získej {RULES.repair} bodů za opravu, nebo příští tah stojíš.</dd>
           <dt className="dock">Servisní dok</dt><dd>Vylepšení do konce hry: {Object.values(MODULES).map(m => `${m.name.toLowerCase()} (${m.desc})`).join(', ')}. Každý další stojí o 1 energii víc.</dd>
+          <dt className="fragment">Trezor</dt><dd>Za {RULES.vault} energie vezmeš 2 data najednou. V každé směně ho jde otevřít jen jednou, pak je prázdný.</dd>
+          <dt>Potrubí</dt><dd>Vystřelí tě o {RULES.tube} pole dopředu a platí pole, kde přistaneš.</dd>
           <dt>Chodba a rozcestí</dt><dd>{RULES.explore} bodů za průzkum, ale přeruší sérii.</dd>
           <dt>Zásilka</dt><dd>Žlutá krabice s kartou. Stačí přes ni projít. Když už máš {RULES.hand} karty, zůstane ležet.</dd>
         </dl>
@@ -70,6 +73,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <label><span>Zvuk</span><input type="checkbox" role="switch" checked={g.settings.sound} onChange={e => g.set({ sound: e.target.checked })} /></label>
         <label><span>Omezit animace<small>Bez otřesů obrazu, částic a blikání</small></span><input type="checkbox" role="switch" data-testid="reduced" checked={g.settings.reduced} onChange={e => g.set({ reduced: e.target.checked })} /></label>
         <label><span>Rádce<small>Při každém rozhodnutí poradí, co je výhodné</small></span><input type="checkbox" role="switch" checked={g.settings.advisor} onChange={e => g.set({ advisor: e.target.checked })} /></label>
+        <label><span>Kamera jde s tebou<small>Při tvém tahu sjede k figurce a provede tě stanicí</small></span><input type="checkbox" role="switch" data-testid="follow" checked={g.settings.follow} onChange={e => g.set({ follow: e.target.checked })} /></label>
+        <label><span>Grafika<small>Automatická se sama přizpůsobí počítači</small></span>
+          <select data-testid="graphics" value={g.settings.graphics} onChange={e => g.set({ graphics: e.target.value as Settings['graphics'] })}><option value="auto">Automatická</option><option value="high">Nejhezčí</option><option value="medium">Střední</option><option value="low">Úsporná</option></select>
+        </label>
         <label><span>Rychlost</span>
           <select value={g.settings.speed} onChange={e => g.set({ speed: Number(e.target.value) as Settings['speed'] })}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select>
         </label>

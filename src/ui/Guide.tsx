@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { iso } from '../board/iso';
-import { TYPE_COLOR } from '../board/station';
+import { TYPE_COLOR } from '../board/theme';
 import { KINDS, kindOfZone } from '../engine/content';
 import { RULES } from '../engine/engine';
 import { MAP, NODES } from '../engine/map';
@@ -8,7 +7,7 @@ import { Dialog } from './Dialogs';
 import { Icon } from './Icon';
 
 type Focus = 'route' | 'data' | 'core' | 'energy';
-const dot = (id: string) => iso(NODES[id].x, NODES[id].y);
+const dot = (id: string) => [NODES[id].x * 40, NODES[id].y * 34 - NODES[id].h * 12];
 
 /** Zjednodušený plán stanice: stejné rozmístění jako ve hře, zvýrazněné je jen to, o čem je řeč. */
 function Plan({ focus }: { focus: Focus }) {
@@ -21,7 +20,7 @@ function Plan({ focus }: { focus: Focus }) {
   };
   const [sx, sy] = dot(MAP.start), [cx, cy] = dot(MAP.core);
   return (
-    <svg className="plan" viewBox="-800 60 1580 820" role="img" aria-label="Plán stanice se startem vlevo a Jádrem uprostřed">
+    <svg className="plan" viewBox="-800 -560 1600 1090" role="img" aria-label="Plán stanice: prstenec s Jádrem uprostřed">
       {MAP.nodes.flatMap(n => n.next.map(t => {
         const [x1, y1] = dot(n.id), [x2, y2] = dot(t), r = NODES[t].route ?? n.route;
         const hot = focus === 'data' ? r === 'archive' : focus === 'energy' ? r === 'main' : true;
@@ -36,13 +35,13 @@ function Plan({ focus }: { focus: Focus }) {
       <circle cx={cx} cy={cy} r="58" className="core-ring" /><circle cx={cx} cy={cy} r="34" className="core-dot" />
       <text x={cx} y={cy - 80} className="big">JÁDRO</text>
       <text x={sx + 10} y={sy + 70} className="big">START</text>
-      {focus === 'data' && <><text x="-233" y="267" style={{ fill: KINDS[0].color }}>obrazy</text><text x="300" y="255" style={{ fill: KINDS[1].color }}>zvuky</text><text x="411" y="730" style={{ fill: KINDS[2].color }}>vzorky</text></>}
+      {focus === 'data' && KINDS.map((k, i) => { const n = NODES[['S1-1', 'S2-1', 'S3-1'][i]]; return <text key={k.plural} x={n.x * 40} y={n.y * 34} style={{ fill: k.color }}>{k.plural}</text>; })}
     </svg>
   );
 }
 
 const STEPS: { title: string; plan?: Focus; body: ReactNode }[] = [
-  { title: 'O co jde', plan: 'route', body: <p>Ze <b>startu</b> vlevo jdeš stanicí do <b>Jádra</b> uprostřed. Cestou sbíráš data, v Jádru je proměníš v body. Pak tě hra vrátí na start a jdeš znovu. Kdo má na konci nejvíc bodů, vyhrál.</p> },
+  { title: 'O co jde', plan: 'route', body: <p>Ze <b>startu</b> vpředu jdeš stanicí dokola až do <b>Jádra</b> uprostřed. Cestou sbíráš data, v Jádru je proměníš v body. Pak tě hra vrátí na start a jdeš znovu. Kdo má na konci nejvíc bodů, vyhrál.</p> },
   { title: 'Kde jsou data', plan: 'data', body: <p>Data jsou <b>barevné kosočtverce</b> a leží jen v <b>archivech</b>. Na rozcestí proto vyber <b>Archiv</b>, ne hlavní chodbu. Data vezmeš, když na jejich poli <b>skončíš tah</b>. S vylepšením Sběrač stačí jednou za tah projít.</p> },
   {
     title: 'Jak se na ně trefit', body: (
@@ -61,6 +60,7 @@ const STEPS: { title: string; plan?: Focus; body: ReactNode }[] = [
       </>
     ),
   },
+  { title: 'Případ a nálezy', body: <><p>Každá směna má <b>případ</b>: společný úkol, za který bere body <b>první</b>, kdo ho splní. K tomu máš dvě vlastní <b>zakázky</b>. Obojí je pořád vidět vpravo.</p><p>Data nejsou jen body. Každá ukážou jeden <b>nález</b>: záběr kamery, nahrávku nebo vzorek. Je jich 24 a sbírají se do alba, které najdeš pod tlačítkem <b>Spis</b>.</p></> },
   { title: 'Energie je jen palivo', plan: 'energy', body: <p>Zelená pole dávají <b>energii</b>. Na konci je za kus jen {RULES.leftEnergy} bodů, takže ji nešetři: za {RULES.clock} <b>přetaktuj</b>, odemkni <b>šachtu</b> (zkratku), zaplať <b>rušení</b> za {RULES.noise} a v <b>doku</b> kupuj vylepšení a karty. Stačí si nechat 5 až 10.</p> },
 ];
 

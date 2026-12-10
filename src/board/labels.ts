@@ -1,4 +1,4 @@
-import { icon } from './pads';
+import { icon } from './theme';
 
 /** Popisky plánu: předkreslené do malých pláten a rozmístěné tak, aby se nikdy nepřekrývaly. */
 export interface Sprite { cv: HTMLCanvasElement; w: number; h: number }
@@ -11,8 +11,10 @@ export interface Want {
   spots: readonly (readonly [number, number])[];
   /** Barva spojnice od popisku k bodu. */
   leader?: string;
+  /** Kde je ten bod právě teď. Popisek se drží pole i za jízdy kamery. */
+  at?: () => readonly [number, number];
 }
-interface Placed extends Box { sprite: Sprite; ax: number; ay: number; spot: number; leader?: string; a: number; on: boolean }
+interface Placed extends Box { at?: Want['at']; sprite: Sprite; ax: number; ay: number; spot: number; leader?: string; a: number; on: boolean }
 
 const MONO = '"IBM Plex Mono", monospace', STENCIL = '"Big Shoulders Stencil Display", sans-serif';
 const hit = (a: Box, b: Box, m = 2) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
@@ -41,14 +43,14 @@ export class Labels {
   }
   private width(font: string, text: string) { this.probe.font = font; return this.probe.measureText(text).width; }
 
-  /** Krátký popisek pole: text s tmavým obrysem, bez rámečku. */
+  /** Krátký popisek pole na tmavém štítku, aby byl čitelný na čemkoli. */
   caption(text: string, col: string, size: number): Sprite {
     return this.get(`c${text}${col}${size}`, () => {
-      const font = `600 ${size}px ${MONO}`, y = size / 2 + 4.5;
+      const font = `600 ${size}px ${MONO}`, w = this.width(font, text) + 12, h = Math.round(size * 1.55);
       return {
-        w: this.width(font, text) + 8, h: size + 8, draw: c => {
-          c.font = font; c.lineWidth = 4.5; c.strokeStyle = 'rgba(2,8,12,.92)';
-          c.strokeText(text, 4, y); c.fillStyle = col; c.fillText(text, 4, y);
+        w, h, draw: c => {
+          c.beginPath(); c.roundRect(0, 0, w, h, 4); c.fillStyle = 'rgba(2,9,14,.78)'; c.fill();
+          c.font = font; c.fillStyle = col; c.fillText(text, 6, h / 2 + 0.5);
         },
       };
     });
@@ -112,7 +114,7 @@ export class Labels {
       });
       if (best < 0) continue;
       taken.push(at); keep.add(q.key);
-      this.placed.set(q.key, { ...at, sprite: q.sprite, ax: q.x, ay: q.y, spot: best, leader: q.leader, a: before?.a ?? 0, on: true });
+      this.placed.set(q.key, { ...at, sprite: q.sprite, ax: q.x, ay: q.y, spot: best, leader: q.leader, at: q.at, a: before?.a ?? 0, on: true });
     }
     for (const [key, p] of this.placed) if (!keep.has(key)) p.on = false;
   }
@@ -121,6 +123,7 @@ export class Labels {
       p.a = Math.max(0, Math.min(1, p.a + (p.on ? dt : -dt) * 6));
       if (!p.on && p.a <= 0) { this.placed.delete(key); continue; }
       c.globalAlpha = p.a;
+      if (p.at) { const [x, y] = p.at(); p.x += x - p.ax; p.y += y - p.ay; p.ax = x; p.ay = y; }
       if (p.leader) {
         c.strokeStyle = c.fillStyle = p.leader; c.lineWidth = 1.5;
         c.beginPath(); c.moveTo(Math.max(p.x, Math.min(p.x + p.w, p.ax)), Math.max(p.y, Math.min(p.y + p.h, p.ay))); c.lineTo(p.ax, p.ay); c.stroke();

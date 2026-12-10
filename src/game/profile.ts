@@ -17,15 +17,22 @@ export const BADGES: Record<string, { name: string; desc: string }> = {
   smart: { name: 'Lepší než stroj', desc: 'Poraz chytrého bota' },
   ten: { name: 'Deset tisíc', desc: 'Získej 10 000 bodů' },
 };
-interface Profile { records: Record_[]; badges: string[] }
+interface Profile { records: Record_[]; badges: string[]; /** Nálezy ze všech her. */ finds: string[] }
 const KEY = 'vypadek.profile.v1';
 export function profile(): Profile {
-  try { const p = JSON.parse(localStorage.getItem(KEY) ?? ''); return { records: p.records ?? [], badges: p.badges ?? [] }; } catch { return { records: [], badges: [] }; }
+  try { const p = JSON.parse(localStorage.getItem(KEY) ?? ''); return { records: p.records ?? [], badges: p.badges ?? [], finds: p.finds ?? [] }; } catch { return { records: [], badges: [], finds: [] }; }
 }
 function save(p: Profile) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* bez úložiště se jen nic nezapamatuje */ } }
 function unlock(ids: string[]): string[] {
   const p = profile(), fresh = ids.filter(i => !p.badges.includes(i));
   if (fresh.length) save({ ...p, badges: [...p.badges, ...fresh] });
+  return fresh;
+}
+
+/** Zapíše nálezy do alba a vrátí ty, které v něm ještě nebyly. */
+export function addFinds(ids: string[]): string[] {
+  const p = profile(), fresh = ids.filter(i => !p.finds.includes(i));
+  if (fresh.length) save({ ...p, finds: [...p.finds, ...fresh] });
   return fresh;
 }
 

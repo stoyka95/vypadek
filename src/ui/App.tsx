@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board } from '../board/board';
-import { PLAYER_COLORS } from '../board/iso';
-import { TYPE_COLOR } from '../board/station';
+import { PLAYER_COLORS } from '../board/theme';
+import { TYPE_COLOR } from '../board/theme';
 import { branches, fieldType, hackCost, load, RULES } from '../engine/engine';
 import { NODES, SHAFT_AT, SHAFTS } from '../engine/map';
 import type { GameState } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { Console } from './Console';
-import { Icon, IconButton } from './Icon';
+import { Icon, IconButton, KIND_ICON } from './Icon';
+import { KINDS } from '../engine/content';
 import { Legend } from './Legend';
 import { Banner, LogPanel, Operators, PauseVeil, TerminalDialog } from './Hud';
 import { GuideDialog } from './Guide';
 import { RulesDialog, SettingsDialog } from './Dialogs';
 import { Ceremony, EndScreen, Goals, ShiftBar, Toast } from './Score';
+import { CaseCard, Dossier, FindCard } from './Finds';
 import { Setup } from './Setup';
 import { fieldAt, focus, kindAt } from './text';
 
@@ -41,7 +43,7 @@ export function App() {
   const tags = useRef<HTMLDivElement>(null);
   const [board, setBoard] = useState<Board | null>(null);
   const [tip, setTip] = useState<{ node: string; x: number; y: number } | null>(null);
-  const [dialog, setDialog] = useState<'rules' | 'settings' | 'guide' | null>(null);
+  const [dialog, setDialog] = useState<'rules' | 'settings' | 'guide' | 'dossier' | null>(null);
   /** Vysouvací panel: vysvětlivky, nebo na malé obrazovce úkoly a záznam. */
   const [sheet, setSheet] = useState<'legend' | 'goals' | null>(null);
   const pausedByDialog = useRef(false);
@@ -99,7 +101,7 @@ export function App() {
   // Bublina u pole patří ke stavu, ve kterém vznikla; s dalším děním zmizí.
   useEffect(() => { setTip(null); }, [s]);
   // Okno hru pozastaví a po zavření zase pustí, pokud ji nepozastavil už hráč.
-  const openDialog = useCallback((d: 'rules' | 'settings') => {
+  const openDialog = useCallback((d: 'rules' | 'settings' | 'dossier') => {
     if (game.view && game.view.phase !== 'over' && !game.paused) { pausedByDialog.current = true; game.togglePause(); }
     setDialog(d);
   }, []);
@@ -112,7 +114,7 @@ export function App() {
   return (
     <div className={`app${s ? ' playing' : ''}`} ref={wrap} style={{ ['--dock' as string]: `${consoleH}px` }}>
       <canvas ref={cv} className="board" data-testid="board" aria-label="Plán stanice" role="img" />
-      {!s && <Setup onGuide={() => setDialog('guide')} onRules={() => setDialog('rules')} onSettings={() => setDialog('settings')} />}
+      {!s && <Setup onGuide={() => setDialog('guide')} onRules={() => setDialog('rules')} onSettings={() => setDialog('settings')} onFinds={() => setDialog('dossier')} />}
       {s && (
         <>
           <header className="topbar">
@@ -133,14 +135,15 @@ export function App() {
             </div>
           </header>
           <ShiftBar s={s} />
-          <div className="side"><Operators s={s} />{!small && <Goals s={s} />}</div>
+          <div className="side"><Operators s={s} />{!small && <Goals s={s} onOpen={() => openDialog('dossier')} />}</div>
           {roomy && <LogPanel live />}
           <div className="helpers">
             <button className={`helper${sheet === 'legend' ? ' on' : ''}`} data-testid="legend-toggle" aria-expanded={sheet === 'legend'} onClick={() => setSheet(sheet === 'legend' ? null : 'legend')}><Icon name="list" />Co je co</button>
+            <button className="helper" data-testid="dossier-open" onClick={() => openDialog('dossier')}><Icon name="file" />Spis</button>
             {!roomy && <button className={`helper${sheet === 'goals' ? ' on' : ''}`} data-testid="goals-toggle" aria-expanded={sheet === 'goals'} onClick={() => setSheet(sheet === 'goals' ? null : 'goals')}><Icon name="goal" />{small ? 'Úkoly a záznam' : 'Co se stalo'}</button>}
           </div>
           {sheet === 'legend' && <Legend onClose={() => setSheet(null)} />}
-          {!roomy && sheet === 'goals' && <div className="drawer panel"><header><IconButton icon="close" label="Zavřít" id="drawer-close" onClick={() => setSheet(null)} /></header>{small && <Goals s={s} />}<LogPanel /></div>}
+          {!roomy && sheet === 'goals' && <div className="drawer panel"><header><IconButton icon="close" label="Zavřít" id="drawer-close" onClick={() => setSheet(null)} /></header>{small && <Goals s={s} onOpen={() => openDialog('dossier')} />}<LogPanel /></div>}
           {!(s.phase === 'over' && !g.busy) && <Console board={board} onHeight={setConsoleH} />}
           <div ref={tags} className="tags">
             {choices.map(c => (
@@ -153,6 +156,8 @@ export function App() {
           {tip && !picking && <Tip tip={tip} s={s} w={size.w} />}
           <Banner />
           <Toast />
+          <CaseCard s={s} />
+          <FindCard />
           <Ceremony />
           <TerminalDialog />
           {g.paused && !dialog && <PauseVeil onQuit={() => g.quit()} />}
@@ -161,6 +166,7 @@ export function App() {
       )}
       {dialog === 'rules' && <RulesDialog onClose={closeDialog} onGuide={() => setDialog('guide')} />}
       {dialog === 'guide' && <GuideDialog onClose={closeDialog} />}
+      {dialog === 'dossier' && <Dossier s={s} onClose={closeDialog} />}
       {dialog === 'settings' && <SettingsDialog onClose={closeDialog} />}
     </div>
   );
@@ -173,7 +179,7 @@ function Tip({ tip, s, w }: { tip: { node: string; x: number; y: number }; s: Ga
   const here = s.players.filter(p => p.node === tip.node).map(p => p.name);
   return (
     <div className={`tip${below ? ' below' : ''}`} style={{ left: Math.min(Math.max(tip.x, 150), w - 150), top: tip.y, ['--k' as string]: TYPE_COLOR[type] }}>
-      <b><Icon name={f.icon} />{f.name}</b>
+      <b><Icon name={type === 'fragment' ? KIND_ICON[KINDS.indexOf(kind)] : f.icon} />{type === 'fragment' ? `Data: ${kind.name.toLowerCase()}` : f.name}</b>
       <span>{type === 'fragment' ? `Vezmeš ${kind.name.toLowerCase()}. V Jádru je za něj ${RULES.data} bodů.` : f.desc}</span>
       {type === 'core' && load(focus(s)) > 0 && <span>Vezeš data: {load(focus(s))}.</span>}
       {s.crates.some(c => c.node === tip.node) && <span className="y">Leží tu zásilka s kartou. {s.players[s.current].control === 'human' && s.players[s.current].cards.length >= RULES.hand ? 'Máš plnou ruku, nejdřív nějakou kartu zahraj.' : 'Stačí projít.'}</span>}

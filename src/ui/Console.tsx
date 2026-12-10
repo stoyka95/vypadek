@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Board } from '../board/board';
-import { PLAYER_COLORS } from '../board/iso';
+import { PLAYER_COLORS } from '../board/theme';
 import { canHack, energyFromDie, fieldType, hackCost, load, moduleCost, MODULES, RULES, stepsFor } from '../engine/engine';
 import { NODES, SHAFTS } from '../engine/map';
 import type { Command, GameState, ModuleId } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { branchChoices, choose } from './App';
 import { landing, landingVia, same, useAdvice, type Advice } from './advice';
-import { Icon } from './Icon';
+import { Icon, KIND_ICON } from './Icon';
+import { kindOfZone } from '../engine/content';
 import { Rail } from './Rail';
 import { Hand } from './Score';
-import { fieldAt, fields, plural, reach, MODULE_SHORT, ROUTE, solo } from './text';
+import { fieldAt, fields, kindAt, plural, reach, MODULE_SHORT, ROUTE, solo } from './text';
 
 /**
  * Ovládací pult: pruh s cílem, co teď dělat, kostky s volbami a karty.
@@ -55,6 +56,7 @@ function todo(s: GameState): { step: number; title: string; text: string } {
     case 'branch': return { step: 2, title: 'Vyber cestu', text: `Stojíš na rozcestí, ${plural(s.steps, 'zbývá ti', 'zbývají ti', 'zbývá ti')} ${fields(s.steps)}.` };
     case 'terminal': return { step: 2, title: 'Odpověz terminálu', text: 'Přečti si záznam a vyber odpověď A, nebo B.' };
     case 'interference': return { step: 2, title: 'Vyřeš rušení', text: 'Zaplať opravu, nebo příští tah zůstaneš stát.' };
+    case 'vault': return { step: 2, title: 'Otevřeš trezor?', text: 'Jsou v něm 2 data. Kdo ho otevře dřív, ten je má.' };
     case 'duel': return { step: 2, title: 'Potkáváš soupeře', text: `Na stejném poli stojí ${s.players[s.duel!].name}. Chceš duel kostek?` };
     default: {
       const type = fieldType(s, p.node);
@@ -186,7 +188,7 @@ function Actions({ s, advice, dice, show }: { s: GameState; advice: Advice | nul
           const hint = tip(advice, c.hack ? { t: 'hackShaft', shaft: c.shaft! } : { t: 'chooseBranch', to: c.node });
           return (
             <button key={c.node} className={`btn choice${hint}`} data-key={i + 1} data-testid={`branch-${NODES[c.node].route}`} disabled={!!c.disabled} onClick={() => choose(c)}>
-              <b><Icon name={x && s.owners[x] !== undefined ? 'open' : r.icon} />{x ? SHAFTS[x].name : r.name}</b>
+              <b><Icon name={x && s.owners[x] !== undefined ? 'open' : NODES[c.node].route === 'archive' ? KIND_ICON[kindOfZone(NODES[c.node].zone)] : r.icon} />{x ? SHAFTS[x].name : r.name}</b>
               <span className={x ? undefined : 'gives'}>{x ? (c.hack ? `Zkratka za ${hackCost(s, x)} energie` : s.owners[x] === p.id ? 'Tvoje zkratka, zdarma' : `Zkratka, mýtné ${RULES.toll} energie`) : r.gives}</span>
               {c.disabled ? <span className="no">{c.disabled}</span> : <span className="lands">Skončíš: {landingVia(s, c.node, c.hack ? hackCost(s, x!) : x && s.owners[x] !== p.id ? RULES.toll : 0)}</span>}
             </button>
@@ -198,6 +200,12 @@ function Actions({ s, advice, dice, show }: { s: GameState; advice: Advice | nul
       <div className="opts">
         <button className={`btn choice${tip(advice, { t: 'resolveInterference', pay: true })}`} data-key="1" data-testid="pay" onClick={() => game.act({ t: 'resolveInterference', pay: true })}><b><Icon name="bolt" />Zaplatit {RULES.noise} energie</b><span className="lands">Dostaneš {RULES.repair} bodů za opravu</span></button>
         <button className={`btn choice${tip(advice, { t: 'resolveInterference', pay: false })}`} data-key="2" data-testid="stay" onClick={() => game.act({ t: 'resolveInterference', pay: false })}><b><Icon name="pause" />Neplatit</b><span>Příští tah zůstaneš stát</span></button>
+      </div>
+    );
+    case 'vault': return (
+      <div className="opts">
+        <button className={`btn choice${tip(advice, { t: 'vault', open: true })}`} data-key="1" data-testid="vault-open" onClick={() => game.act({ t: 'vault', open: true })}><b><Icon name="vault" />Otevřít za {RULES.vault} energie</b><span className="lands">Vezmeš 2 data ({kindAt(p.node).plural})</span><span>Zbude ti {p.energy - RULES.vault} energie</span></button>
+        <button className={`btn choice${tip(advice, { t: 'vault', open: false })}`} data-key="2" data-testid="vault-leave" onClick={() => game.act({ t: 'vault', open: false })}><b><Icon name="move" />Nechat zavřený</b><span>Může ho otevřít někdo jiný</span></button>
       </div>
     );
     case 'duel': { const q = s.players[s.duel!]; return (

@@ -26,3 +26,7 @@ Simulace `SMENA=14 npm run sim -- 800`, čtyři normální boti, 42 kol:
 Prázdné tahy (hráč nic nezískal ani neudělal) tvoří u botů 3,7 %, téměř vždy jde o stání po nezaplaceném rušení. Záznam partie, kde hráč volil bez rozmyslu, jich ukázal 58 %, proto chodba a rozcestí dávají 20 bodů za průzkum a opravené rušení 40.
 
 Délka hry v minutách je odhad: 35 s na tah člověka a 9 s na tah bota. Počet kol se podle něj nastaví při spuštění.
+
+## Mapa ve verzi 3
+
+Stanici tvoří tři sály kolem nádvoří s Jádrem (61 polí). Vnější stranou sálu vede chodba s energií, vnitřní stranou archiv s daty, středem zamčená šachta. Rozložení je v `scripts/gen-map.mjs`, půdorys pro vykreslení v `src/board/plan.ts`; rozměry v obou souborech musí sedět. Nová pole: trezor (2 data za energii) a potrubí (posune o kus dál). Při tahu člověka kamera jde s figurkou, v nastavení se to dá vypnout.

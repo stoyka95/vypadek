@@ -1,51 +1,78 @@
+import * as THREE from 'three';
+import { fieldType } from '../engine/engine';
 import { MAP, NODES, SHAFT_AT, SHAFTS } from '../engine/map';
 import { CARDS, EVENTS, KINDS, kindOfZone } from '../engine/content';
 import type { FieldType, GameEvent, GameState } from '../engine/types';
-import { C, drawGlow, proj as iso, PLAYER_COLORS, PLAYER_SIDES, poly, Pt, rgba, U, WORLD, ellipse } from './iso';
+import { Beacon, Crate, Dice, Robot, Warden } from './actors';
+import { Fx } from './fx';
+import { flow, ribbon } from './ground';
+import { V } from './kit';
 import { Labels, type Box, type Want } from './labels';
-import { CAPTION, colorOf, drawPad, icon, mix, PAD_Z } from './pads';
-import { CORE, ORB, renderStation, SIGNS } from './station';
+import { DIST, FOV, Lens, PITCH, Stage, type Quality } from './stage';
+import { C, CAPTION, captionOf, colorOf, KIND_SIGN, icon, mix, PLAYER_COLORS, rgba } from './theme';
+import { at as planAt, HALLS } from './plan';
+import { ORB, TOP, TRAY, World } from './world';
 import { sfx } from '../game/audio';
 
-interface Drone { x: number; y: number; z: number; tx: number; ty: number; busy: boolean; trail: { x: number; y: number; z: number; t: number }[] }
-interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; size: number; g: number }
-interface Float { x: number; y: number; text: string; color: string; t: number }
-interface Ring { x: number; y: number; z: number; color: string; t: number; dur: number; max: number }
+type Pt = [number, number];
+interface Drone { x: number; y: number; h: number; z: number; tx: number; ty: number; th: number; busy: boolean; cargo: number[] }
+interface Float { p: THREE.Vector3; text: string; color: string; t: number; row: number }
 export interface Insets { l: number; r: number; t: number; b: number }
 export type Anchor = { node: string; el: HTMLElement; dy?: number };
+export type Graphics = 'auto' | Quality;
 
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+/** Na téhle velikosti (pixelů na metr stanice) mají popisky svou základní velikost. */
+const UNIT = 32;
 
-/** Co má být vidět, když je na obrazovce celá stanice: pole s popisky a cedule (v pixelech světa). */
-const STAGE: (Box & { cost: number })[] = [
-  ...MAP.nodes.map(n => { const [x, y] = iso(n.x, n.y), big = n.type === 'start'; return { x: x - (big ? 84 : 42), y: y - (big ? 92 : 42), w: big ? 168 : 84, h: big ? 130 : 70, cost: n.type === 'corridor' ? 0.5 : big ? 4 : 1 }; }),
-  ...SIGNS.map(p => { const [ax, ay] = iso(p.x0, p.y0, p.z1), [bx, by] = iso(p.x1, p.y1, p.z1); return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(ax - bx), h: Math.abs(ay - by) + 60, cost: 2 }; }),
-];
-
-/** Plátno s hrou. Vlastní herní hodiny: pauza je zastaví, rychlost je násobí, přeskočení je dožene. */
+/** Herní plán: 3D stanice a nad ní plátno s popisky. Vlastní herní hodiny: pauza je zastaví, rychlost je násobí, přeskočení je dožene. */
 export class Board {
   private ctx: CanvasRenderingContext2D;
-  private station!: HTMLCanvasElement;
-  private mask = document.createElement('canvas');
-  private maskCtx = this.mask.getContext('2d')!;
+  private lens = new Lens();
+  private stage: Stage | null = null;
+  private world: World | null = null;
+  private fx = new Fx();
+  private dice = new Dice();
+  private robots: Robot[] = [];
+  private warden: Warden | null = null;
+  private boxes = new Map<string, { o: Crate; at: number }>();
+  private beacons: Beacon[] = [];
+  private path: THREE.Mesh[] = [];
+  private marked = '';
+  private hoverRing: Beacon | null = null;
   private raf = 0;
   private last = 0;
+  private drawn = 0;          // kdy se naposledy kreslila 3D scéna
   private clock = 0;          // herní čas pro animace událostí
   private amb = 0;            // čas prostředí
   private sleeps: { at: number; done: () => void }[] = [];
   private drones: Drone[] = [];
-  private parts: Particle[] = [];
   private floats: Float[] = [];
-  private rings: Ring[] = [];
   private state: GameState | null = null;
-  private owners: Record<string, { color: string; at: number }> = {};
-  private hack: { shaft: string; color: string; t0: number; dur: number } | null = null;
-  private eye: { x: number; y: number } | null = null;
+  private owners: Record<string, string> = {};
+  private eye: { x: number; y: number; h: number } | null = null;
   private dark = new Set<string>();
   private glitch = 0;
   private shock = 0;
-  private power = 0;          // náběh osvětlení 0..1
+  private power = 1;          // náběh osvětlení 0..1
+  private intro = 0;          // přílet kamery 1..0
+  private look: { p: THREE.Vector3; k: number; until: number } | null = null;
   private cam = { x: 0, y: 0, k: 1 };
+  private aimed = { x: 0, y: 0, k: 1 };
+  private still = false;
+  /** Chůze: kamera sjede k figurce a jde s ní. `walk` je 0 (celý plán) až 1 (zblízka). */
+  private walk = 0;
+  private walkUntil = -1;
+  private walkTo = 1;
+  private walkYaw = 0;
+  private heading = 0;
+  private walker = V(0, 0, 0);
+  private from = V(0, 0, 0);
+  private dist = DIST;
+  private moved = false;
+  /** Smí kamera jít s figurkou? */
+  follow = true;
+  private title: { zone: number; t: number } | null = null;
   private user: { x: number; y: number; k: number } | null = null;
   private insets: Insets = { l: 0, r: 0, t: 0, b: 0 };
   private dpr = 1;
@@ -53,15 +80,12 @@ export class Board {
   private h = 1;
   private anchors: Anchor[] = [];
   private anchorBoxes: Box[] = [];
-  private vignette = document.createElement('canvas');
   private labels = new Labels();
   private laid = '';          // podpis posledního rozmístění popisků
+  private laidAt = 0;
   private ui: Box[] = [];     // panely nad plánem, pod které popisky nepatří
   private uiAt = 0;
   private hover: string | null = null;
-  private crates = new Map<string, number>();
-  private bolts: { a: number; b: number; t: number }[] = [];
-  private streams: { x: number; y: number; t: number }[] = [];
   private wash: { color: string; t: number } | null = null;
   /** Kreslí prohlížeč právě teď? V zakrytém okně snímky zastaví. */
   get drawing() { return performance.now() - this.last < 2000; }
@@ -77,54 +101,85 @@ export class Board {
 
   constructor(private cv: HTMLCanvasElement) {
     this.ctx = cv.getContext('2d')!;
-    this.build();
+    try {
+      this.stage = new Stage(cv, this.lens.camera);
+      this.world = new World();
+      this.stage.scene.add(this.world.root, this.fx.root, this.dice.root);
+      this.dice.onHit = p => { this.fx.ring(V(p.x, p.y - 0.5, p.z), C.gold, 1.4, 0.4); this.fx.burst(V(p.x, p.y - 0.4, p.z), C.gold, 8, 1.6, { size: 0.14, life: 0.5 }); };
+    } catch { this.stage?.destroy(); this.stage = null; this.world = null; } // bez WebGL se kreslí zjednodušený plán
+    cv.classList.toggle('flat', !this.stage);
     Promise.all([document.fonts?.load('800 20px "Big Shoulders Stencil Display"', 'JÁDROŘÍ123'), document.fonts?.load('600 13px "IBM Plex Mono"', 'Energie ěšíá')])
-      .then(() => { this.build(); this.labels.reset(); this.laid = ''; }).catch(() => {});
+      .then(() => { this.world?.letters(); this.labels.reset(); this.laid = ''; }).catch(() => {});
     this.bindPointer();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
-  private build() {
-    this.station = renderStation(Math.min(2.4, Math.max(1.6, (window.devicePixelRatio || 1) * 1.2)));
-  }
-  destroy() { cancelAnimationFrame(this.raf); }
+  destroy() { cancelAnimationFrame(this.raf); this.stage?.destroy(); }
 
+  /** Kvalita obrazu: automatická, nebo podle volby hráče. */
+  setGraphics(g: Graphics) {
+    const s = this.stage;
+    if (!s || s.software) return;
+    s.fixed = g !== 'auto';
+    const q = g === 'auto' ? s.best : g;
+    if (q !== s.quality) s.setQuality(q);
+  }
   resize(w: number, h: number) {
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.w = w; this.h = h;
     this.cv.width = Math.round(w * this.dpr); this.cv.height = Math.round(h * this.dpr);
+    this.lens.resize(w, h);
+    this.stage?.resize(w, h);
+    if (this.stage) this.fx.resize(this.stage.renderer.domElement.height);
+    this.frameKey = '';
     Object.assign(this.cam, this.desired());
     if (this.labels.dpr !== this.dpr) { this.labels.dpr = this.dpr; this.labels.reset(); }
-    this.laid = '';
-    // Ztmavení okrajů se spočítá jednou; v každém snímku by bylo drahé.
-    const v = this.vignette, vw = (v.width = Math.max(1, Math.round(w / 8))), vh = (v.height = Math.max(1, Math.round(h / 8))), vc = v.getContext('2d')!;
-    const g = vc.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * 0.55, vw / 2, vh / 2, Math.hypot(vw, vh) * 0.58);
-    g.addColorStop(0, 'rgba(0,2,4,0)'); g.addColorStop(1, 'rgba(0,2,4,.55)');
-    vc.fillStyle = g; vc.fillRect(0, 0, vw, vh);
+    this.laid = ''; this.drawn = 0;
   }
   setInsets(i: Insets) { this.insets = i; }
   setAnchors(a: Anchor[]) { this.anchors = a; }
 
   // ---- kamera ----
-  private get fit() {
-    const { l, r, t, b } = this.insets;
-    return Math.min((this.w - l - r) / (U * 34.8), (this.h - t - b) / (U * 17.4));
-  }
+  /** Pixelů na metr stanice při přiblížení 1. */
+  private get unit0() { return this.h / (2 * DIST * Math.tan((FOV * Math.PI) / 360)); }
+  /** Měřítko popisků. */
+  private get k() { return (this.cam.k * this.unit0 * DIST) / this.dist / UNIT; }
   /** Malá obrazovka: celá stanice by nebyla čitelná, kamera proto sleduje figurku. */
   private get small() { return this.w < 820 && !!this.state && !this.attract; }
-  private desired() {
-    const { l, r, t, b } = this.insets;
-    if (this.user) return { ...this.user };
-    if (this.attract || !this.state) {
-      const k = Math.max(this.fit, (this.h / WORLD.h) * 1.05), q = this.reduced ? 0 : 1;
-      return { k, x: this.w / 2 - (U * 1.8 + Math.sin(this.amb * 0.05) * 40 * q) * k, y: this.h / 2 - (WORLD.y + WORLD.h / 2 + Math.cos(this.amb * 0.04) * 14 * q) * k };
-    }
-    if (this.small) {
-      const k = 0.82, d = this.drones[this.state.current], [fx, fy] = d ? iso(d.x, d.y) : iso(10, 10);
-      return { k, x: l + (this.w - l - r) / 2 - fx * k, y: t + (this.h - t - b) / 2 - fy * k };
-    }
-    return this.framed();
+  /** Bod stanice na obrazovce. */
+  private at(x: number, y: number, h: number): Pt { return this.lens.at(x, y, h); }
+  /** Bod stanice na obrazovce, jako by kamera nebyla posunutá ani přiblížená. */
+  private bare(x: number, y: number, h: number): Pt { const [px, py] = this.at(x, y, h), a = this.aimed; return [(px - a.x) / a.k, (py - a.y) / a.k]; }
+  private aim(yaw: number, pitch: number, dist: number, cam: { x: number; y: number; k: number }, to?: THREE.Vector3) {
+    this.dist = dist;
+    this.lens.aim(yaw, pitch, dist, cam, to);
+    this.aimed = { x: cam.x, y: cam.y, k: cam.k };
   }
+  private desired() {
+    const { l, r, t, b } = this.insets, W = this.w, H = this.h;
+    if (this.user) return { ...this.user };
+    if (this.attract || !this.state) { const k = Math.max(1.05, (W / H) * 0.62); return { k, x: (W * (1 - k)) / 2, y: (H * (1 - k)) / 2 }; }
+    const free = { x: l + (W - l - r) / 2, y: t + (H - t - b) / 2 };
+    if (this.walkGoal() > 0.5 && this.walk > 0.02) { const k = this.small ? 0.85 : 1; return { k, x: free.x - (this.w / 2) * k, y: free.y + H * 0.04 - (H / 2) * k }; }
+    if (this.small) {
+      const k = 38 / this.unit0, d = this.drones[this.state.current], [fx, fy] = d ? this.bare(d.x, d.y, d.h) : [W / 2, H / 2];
+      return { k, x: free.x - fx * k, y: free.y - fy * k };
+    }
+    const base = this.framed(), q = this.look;
+    if (!q || this.reduced) return base;
+    if (this.clock > q.until) { this.look = null; return base; }
+    // Přiblížení na důležitou chvíli: jen částečné, ať je pořád vidět okolí.
+    const [fx, fy] = this.bare(q.p.x, q.p.z, q.p.y), k = base.k * q.k, x = free.x - fx * k, y = free.y - fy * k, keep = { x: free.x - (free.x - base.x) * q.k, y: free.y - (free.y - base.y) * q.k };
+    return { k, x: x * 0.6 + keep.x * 0.4, y: y * 0.6 + keep.y * 0.4 };
+  }
+  private walkGoal() { return this.clock < this.walkUntil && this.follow && !this.reduced && !this.skipping && !this.attract && !this.user ? this.walkTo : 0; }
+  /** Kamera půjde ještě `seconds` s figurkou na tahu. */
+  private stride(i: number, seconds: number) {
+    if (this.state?.current !== i) return;
+    this.walkTo = this.state.players[i].control === 'human' ? 1 : 0;
+    this.walkUntil = Math.max(this.walkUntil, this.clock + seconds);
+  }
+  private focusOn(p: THREE.Vector3, k: number, seconds: number) { if (!this.skipping) this.look = { p, k, until: this.clock + seconds }; }
   private frameKey = '';
   private frameView = { x: 0, y: 0, k: 1 };
   /** Celá stanice co největší tak, aby žádné pole neskončilo pod panelem rozhraní. Přepočítá se jen při změně rozměrů. */
@@ -136,28 +191,33 @@ export class Board {
     const key = JSON.stringify([W, H, t, b, side]);
     if (key === this.frameKey) return this.frameView;
     this.frameKey = key;
+    this.lens.aim(0, PITCH, DIST, { x: 0, y: 0, k: 1 });
+    const u0 = this.unit0, spots = MAP.nodes.map(n => { const [x, y] = this.at(n.x, n.y, n.h + TOP), r = (n.type === 'start' ? 2.4 : 1.1) * u0; return { x: x - r, y: y - r * 1.5, w: r * 2, h: r * 2.4, cost: n.type === 'corridor' ? 0.5 : n.type === 'start' ? 4 : 1 }; });
+    { const s = HALLS[1], [x, z] = planAt((s.u0 + s.u1) / 2, s.v0), [px, py] = this.at(x, z, s.h + 2.2); spots.push({ x: px - 2.2 * u0, y: py - u0, w: 4.4 * u0, h: 2 * u0, cost: 2 }); }
+    { const [px, py] = this.at(TRAY.x, TRAY.z, TRAY.y); spots.push({ x: px - 2 * u0, y: py - 1.4 * u0, w: 4 * u0, h: 2.8 * u0, cost: 1.5 }); }
+    this.lens.aim(0, PITCH, DIST, this.aimed);
     let best = { score: -Infinity, x: 0, y: 0, k: 1 };
-    const x0 = Math.min(...STAGE.map(p => p.x)), x1 = Math.max(...STAGE.map(p => p.x + p.w)), y0 = Math.min(...STAGE.map(p => p.y)), y1 = Math.max(...STAGE.map(p => p.y + p.h));
-    for (let k = 1.6; k >= 0.5; k -= 0.02) {
+    const x0 = Math.min(...spots.map(p => p.x)), x1 = Math.max(...spots.map(p => p.x + p.w)), y0 = Math.min(...spots.map(p => p.y)), y1 = Math.max(...spots.map(p => p.y + p.h));
+    for (let k = 2.2; k >= 0.3; k -= 0.02) {
       if (k < best.score) break;
-      const sx = W - 24 - (x1 - x0) * k, sy = H - t - b - (y1 - y0) * k;
+      const sx = W - 16 - (x1 - x0) * k, sy = H - t - b - (y1 - y0) * k;
       if (sx < 0 || sy < 0) continue;
       for (let i = 0; i <= 12; i++) for (let j = 0; j <= 6; j++) {
-        const x = 12 + (sx * i) / 12 - x0 * k, y = t + (sy * j) / 6 - y0 * k;
+        const x = 8 + (sx * i) / 12 - x0 * k, y = t + (sy * j) / 6 - y0 * k;
         let under = 0;
-        for (const p of STAGE) for (const u of side) if (p.x * k + x < u.x + u.w && (p.x + p.w) * k + x > u.x && p.y * k + y < u.y + u.h && (p.y + p.h) * k + y > u.y) { under += p.cost; break; }
+        for (const p of spots) for (const u of side) if (p.x * k + x < u.x + u.w && (p.x + p.w) * k + x > u.x && p.y * k + y < u.y + u.h && (p.y + p.h) * k + y > u.y) { under += p.cost; break; }
         const score = k - under * 0.06 - Math.abs(i - 6) * 0.0008 - Math.abs(j - 3) * 0.0008;
         if (score > best.score) best = { score, x, y, k };
       }
     }
-    if (best.score === -Infinity) { const k = this.fit; best = { score: 0, k, x: W / 2 - U * 1.45 * k, y: (t + H - b) / 2 - ((y0 + y1) / 2) * k }; }
+    if (best.score === -Infinity) { const k = Math.max(0.3, (W - 16) / (x1 - x0)); best = { score: 0, k, x: W / 2 - ((x0 + x1) / 2) * k, y: (t + H - b) / 2 - ((y0 + y1) / 2) * k }; }
     return (this.frameView = { x: best.x, y: best.y, k: best.k });
   }
   resetView() { this.user = null; }
   get following() { return !this.user; }
   zoom(f: number, px = this.w / 2, py = this.h / 2) {
     const u = this.user ?? { ...this.cam };
-    const k = Math.min(3, Math.max(0.3, u.k * f));
+    const k = Math.min(4, Math.max(0.4, u.k * f));
     this.user = { k, x: px - ((px - u.x) * k) / u.k, y: py - ((py - u.y) * k) / u.k };
   }
   private bindPointer() {
@@ -197,46 +257,73 @@ export class Board {
     this.cv.addEventListener('wheel', e => { e.preventDefault(); const r = this.cv.getBoundingClientRect(); this.zoom(Math.exp(-e.deltaY * 0.0012), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   }
   private pick([px, py]: Pt): string | null {
-    const x = (px - this.cam.x) / this.cam.k, y = (py - this.cam.y) / this.cam.k;
+    const u = this.cam.k * this.unit0;
     let best: string | null = null, bd = 1;
     for (const n of MAP.nodes) {
-      const [nx, ny] = iso(n.x, n.y, PAD_Z);
-      const d = Math.abs(x - nx) / (U * 0.9) + Math.abs(y - ny) / (U * 0.5);
+      const [x, y] = this.screen(n.id, 0.4), r = n.type === 'core' ? 2.6 : n.type === 'start' ? 1.5 : 1;
+      const d = Math.hypot((px - x) / (u * 0.95 * r), (py - y) / (u * 0.85 * r));
       if (d < bd) { bd = d; best = n.id; }
     }
     return best;
   }
-  screen(node: string, z = 0): Pt {
-    const n = NODES[node], [x, y] = iso(n.x, n.y, z);
-    return [x * this.cam.k + this.cam.x, y * this.cam.k + this.cam.y];
-  }
+  screen(node: string, z = 0): Pt { const n = NODES[node]; return this.at(n.x, n.y, n.h + TOP + z); }
+  private node(id: string, up = 0) { const n = NODES[id]; return V(n.x, n.h + TOP + up, n.y); }
 
   // ---- stav ----
-  private spot(s: GameState, i: number): Pt {
+  private spot(s: GameState, i: number): [number, number, number] {
     const p = s.players[i], n = NODES[p.node];
-    const same = s.players.filter(q => q.node === p.node).map(q => q.id);
-    if (same.length === 1) return [n.x, n.y];
-    const a = (same.indexOf(i) / same.length) * Math.PI * 2 - Math.PI / 4;
-    const r = n.type === 'start' ? 0.72 : 0.42;
-    return [n.x + Math.cos(a) * r, n.y + Math.sin(a) * r];
+    const same = s.players.filter(q => q.node === p.node).map(q => q.id), h = n.h + TOP;
+    if (n.type === 'core') { const a = i * 1.5 + 0.9; return [Math.cos(a) * 2.2, Math.sin(a) * 2.2, 0.12]; }
+    if (same.length === 1) return [n.x, n.y, h];
+    const a = (same.indexOf(i) / same.length) * Math.PI * 2 - Math.PI / 4 + (same.length === 2 ? Math.PI / 4 : 0);
+    const r = n.type === 'start' ? 0.95 : 0.6;
+    return [n.x + Math.cos(a) * r, n.y + Math.sin(a) * r * 0.8, h];
   }
   /** Nastaví zobrazený stav; figurky, které se nehýbou, dojedou na místo. */
   sync(s: GameState | null, hard = false) {
     this.state = s;
-    if (!s) { this.drones = []; this.eye = null; this.dark.clear(); this.crates.clear(); this.owners = {}; return; }
-    if (this.drones.length !== s.players.length) { this.drones = s.players.map(() => ({ x: 0, y: 0, z: 0, tx: 0, ty: 0, busy: false, trail: [] })); hard = true; }
-    s.players.forEach((_, i) => {
-      const [x, y] = this.spot(s, i), d = this.drones[i];
-      d.tx = x; d.ty = y; d.busy = false;
-      if (hard) { d.x = x; d.y = y; d.z = 0; d.trail = []; }
+    this.laid = '';
+    if (!s) {
+      this.drones = []; this.eye = null; this.dark.clear(); this.owners = {}; this.robots.forEach(r => r.root.removeFromParent()); this.robots = [];
+      this.setCrates([]); this.dice.hide(); this.fx.clear(); this.look = null; this.power = 1;
+      this.paintPads();
+      return;
+    }
+    if (this.drones.length !== s.players.length) {
+      this.drones = s.players.map(() => ({ x: 0, y: 0, h: 0, z: 0, tx: 0, ty: 0, th: 0, busy: false, cargo: [0, 0, 0] }));
+      this.robots.forEach(r => r.root.removeFromParent());
+      this.robots = s.players.map((_, i) => new Robot(i));
+      this.robots.forEach(r => this.stage?.scene.add(r.root));
+      hard = true;
+    }
+    s.players.forEach((p, i) => {
+      const [x, y, h] = this.spot(s, i), d = this.drones[i];
+      d.tx = x; d.ty = y; d.th = h; d.busy = false; d.cargo = [...p.cargo];
+      if (hard) { d.x = x; d.y = y; d.h = h; d.z = 0; }
     });
-    const owners: typeof this.owners = {};
-    for (const [x, o] of Object.entries(s.owners)) owners[x] = this.owners[x] ?? { color: PLAYER_COLORS[o], at: -99 };
-    this.owners = owners;
-    this.crates = new Map(s.crates.map(x => [x.node, this.crates.get(x.node) ?? -99]));
+    this.owners = Object.fromEntries(Object.entries(s.owners).map(([x, o]) => [x, PLAYER_COLORS[o]]));
     this.dark = new Set(s.overseer?.dark ?? []);
-    if (s.overseer) { const n = NODES[s.overseer.node]; this.eye = { x: n.x, y: n.y }; } else this.eye = null;
-    if (hard) { this.power = this.reduced ? 1 : 0; this.parts = []; this.floats = []; this.rings = []; this.hack = null; }
+    this.paintPads();
+    this.setCrates(s.crates.map(x => x.node));
+    if (s.overseer) { const n = NODES[s.overseer.node]; this.eye = { x: n.x, y: n.y, h: n.h }; } else this.eye = null;
+    if (hard) { this.power = this.reduced ? 1 : 0; this.intro = this.reduced ? 0 : 1; this.fx.clear(); this.floats = []; this.look = null; this.dice.hide(); }
+  }
+  /** Přepíše pole a závory podle stavu hry. */
+  private paintPads() {
+    if (!this.world) return;
+    for (const n of MAP.nodes) this.world.setPad(n.id, this.typeOf(n.id));
+    for (const x of MAP.shafts) this.world.setGate(x.id, this.owners[x.id] ?? null);
+  }
+  private typeOf(id: string): FieldType { return this.dark.has(id) ? 'interference' : this.state ? fieldType(this.state, id) : NODES[id].type; }
+  private setCrates(nodes: string[]) {
+    for (const [id, b] of this.boxes) if (!nodes.includes(id)) { b.o.root.removeFromParent(); this.boxes.delete(id); }
+    for (const id of nodes) this.addCrate(id, -99);
+  }
+  private addCrate(id: string, at: number) {
+    if (this.boxes.has(id)) return;
+    const n = NODES[id], o = new Crate(n.x, n.h + TOP, n.y);
+    this.boxes.set(id, { o, at });
+    this.stage?.scene.add(o.root);
   }
 
   // ---- herní hodiny ----
@@ -254,184 +341,257 @@ export class Board {
     }
     f(1);
   }
-  skip() { this.skipping = true; this.sleeps.splice(0).forEach(s => s.done()); }
+  skip() { this.skipping = true; this.look = null; this.dice.settle(); this.sleeps.splice(0).forEach(s => s.done()); }
 
   // ---- animace událostí ----
   async play(ev: GameEvent): Promise<void> {
-    const drone = 'player' in ev ? this.drones[ev.player] : undefined;
-    const col = 'player' in ev ? PLAYER_COLORS[ev.player] : C.azure;
-    const at = (): Pt => (drone ? iso(drone.x, drone.y, 0.9) : [0, 0]);
+    const i = 'player' in ev ? ev.player : -1, drone = this.drones[i] as Drone | undefined, col = i >= 0 ? PLAYER_COLORS[i] : C.azure, fx = this.fx;
+    /** Místo u figurky, o `up` nad polem. */
+    const pos = (up = 0.8, d = drone) => (d ? V(d.x, d.h + d.z + up, d.y) : V(0, 2, 0));
+    const say = (text: string, color: string, d = drone) => this.float(pos(2.9, d), text, color);
     switch (ev.e) {
-      case 'diceRolled': sfx.dice(); await this.sleep(950); break;
+      case 'diceRolled': sfx.dice(); this.dice.throw(ev.dice); await this.sleep(950); this.dice.settle(); break;
       case 'diceAssigned':
         sfx.relay();
-        if (ev.stalled) this.float(at(), 'bez pohybu', C.danger);
+        if (ev.stalled) say('bez pohybu', C.danger);
         await this.sleep(160);
         break;
       case 'energy': {
-        this.float(at(), `${ev.delta > 0 ? '+' : '−'}${Math.abs(ev.delta)} energie`, ev.delta > 0 ? C.phosphor : C.danger);
+        say(`${ev.delta > 0 ? '+' : '−'}${Math.abs(ev.delta)} energie`, ev.delta > 0 ? C.phosphor : C.danger);
         if (ev.delta > 0 && drone) {
           sfx.energy();
-          if (ev.why === 'power') this.rings.push({ x: drone.x, y: drone.y, z: PAD_Z, color: C.phosphor, t: 0, dur: 0.8, max: 1.4 });
-          this.burst(drone.x, drone.y, 0.4, C.phosphor, ev.why === 'power' ? 22 : 8, 60);
+          if (ev.why === 'power') {
+            fx.pillar(pos(0), C.phosphor, 1, 6, 0.7); fx.ring(pos(0), C.phosphor, 2.6, 0.8); fx.swirl(() => pos(0.1), C.phosphor, 0.7);
+            const n = this.state?.players[i].node; if (n) this.world?.flash(n);
+            this.world?.ripple(drone.x, drone.y, C.phosphor, 0.6);
+            for (let k = 0; k < 2; k++) { const a = Math.random() * 7; fx.bolt(V(drone.x + Math.cos(a) * 1.2, drone.h + 2.6, drone.y + Math.sin(a) * 1.2), () => pos(0.7), C.phosphor, 0.35); }
+          }
+          fx.burst(pos(0.3), C.phosphor, ev.why === 'power' ? 34 : 10, 2.2);
         } else sfx.relay();
-        await this.sleep(ev.why === 'power' ? 420 : 240);
+        await this.sleep(ev.why === 'power' ? 480 : 240);
         break;
       }
       case 'moved': {
         if (!drone) break;
-        const b = NODES[ev.to], x0 = drone.x, y0 = drone.y;
+        const b = NODES[ev.to], x0 = drone.x, y0 = drone.y, h0 = drone.h, h1 = b.type === 'core' ? 0.12 : b.h + TOP;
+        const [bx, by] = b.type === 'core' && this.state ? this.spot({ ...this.state, players: this.state.players.map(p => (p.id === i ? { ...p, node: ev.to } : p)) }, i) : [b.x, b.y];
         drone.busy = true;
-        const dur = 190 + Math.hypot(b.x - x0, b.y - y0) * 75;
+        this.robots[i].yaw = this.heading = Math.atan2(bx - x0, by - y0);
+        const near = this.state?.current === i && this.state.players[i].control === 'human';
+        this.stride(i, 1.8);
+        // Vstup do jiného sálu: kamera ukáže, kam se přišlo.
+        if (near && b.zone !== NODES[ev.from].zone && b.zone >= 1) { this.title = { zone: b.zone, t: 0 }; if (b.zone <= 3) { this.world?.ripple(bx, by, KINDS[b.zone - 1].color, 1.3, 12); sfx.unlock(); } }
+        const dur = (near ? 240 : 190) + Math.hypot(bx - x0, by - y0) * (near ? 95 : 75);
         await this.tween(dur, t => {
           const e = ease(t);
-          drone.x = x0 + (b.x - x0) * e; drone.y = y0 + (b.y - y0) * e; drone.z = Math.sin(Math.PI * t) * 0.55;
-          drone.trail.push({ x: drone.x, y: drone.y, z: drone.z, t: this.clock });
+          drone.x = x0 + (bx - x0) * e; drone.y = y0 + (by - y0) * e; drone.h = h0 + (h1 - h0) * e; drone.z = Math.sin(Math.PI * t) * 0.75;
+          fx.burst(pos(0.25), col, 2, 0.5, { g: 0.2, life: 0.6, size: 0.3 });
         });
-        drone.tx = b.x; drone.ty = b.y; drone.z = 0;
+        Object.assign(drone, { tx: bx, ty: by, th: h1, h: h1, z: 0 });
         sfx.step();
-        this.rings.push({ x: b.x, y: b.y, z: PAD_Z, color: col, t: 0, dur: 0.45, max: 0.75 });
+        fx.ring(pos(0), col, 1.5, 0.45); this.world?.flash(ev.to); if (near) this.world?.ripple(bx, by, col, 0.3, 9);
         await this.sleep(40);
         break;
       }
-      case 'shaftHacked': {
-        this.hack = { shaft: ev.shaft, color: col, t0: this.clock, dur: 1.2 };
+      case 'tube': {
+        if (!drone || !this.world) { await this.sleep(300); break; }
+        drone.busy = true;
+        say('potrubím!', '#cfe4ff'); sfx.unlock();
+        fx.ring(pos(0), '#cfe4ff', 2.4, 0.7); fx.burst(pos(0.4), '#cfe4ff', 30, 2.4);
+        const curve = new THREE.CatmullRomCurve3(this.world.pipePath(ev.from));
+        const p = V(0, 0, 0), end = NODES[ev.to];
+        await this.tween(950, t => {
+          curve.getPointAt(ease(t), p);
+          drone.x = p.x; drone.y = p.z; drone.h = p.y - 0.8; drone.z = 0;
+          this.robots[i].yaw += 0.5;
+          fx.burst(p, col, 4, 0.9, { g: 0.2, life: 0.7, size: 0.36 });
+        });
+        Object.assign(drone, { x: end.x, y: end.y, h: end.h + TOP, tx: end.x, ty: end.y, th: end.h + TOP, z: 0 });
+        fx.ring(pos(0), '#cfe4ff', 2.4, 0.7); fx.burst(pos(0.3), '#cfe4ff', 30, 2.4); this.kick(0.35);
+        sfx.drop();
+        await this.sleep(200);
+        break;
+      }
+      case 'vault': {
+        if (ev.result === 'poor') { say('trezor: málo energie', C.danger); await this.sleep(350); }
+        if (ev.result !== 'opened') break;
+        const kc = KINDS[kindOfZone(NODES[ev.node].zone)].color;
+        this.focusOn(this.node(ev.node, 1), 1.35, 1.6);
         sfx.hack();
-        await this.sleep(1200);
-        this.hack = null;
-        this.owners = { ...this.owners, [ev.shaft]: { color: col, at: this.clock } };
-        const e = NODES[SHAFTS[ev.shaft].entry];
-        this.rings.push({ x: e.x, y: e.y, z: PAD_Z, color: col, t: 0, dur: 0.9, max: 2 });
-        this.burst(e.x, e.y, 0.3, col, 30, 90);
+        for (let k = 0; k < 3; k++) { fx.ring(this.node(ev.node), C.gold, 1.6 + k * 0.8, 0.6, k * 0.2); await this.sleep(200); }
         sfx.unlock();
-        await this.sleep(500);
+        fx.pillar(this.node(ev.node), '#ffffff', 1.2, 9, 0.8); fx.confetti(this.node(ev.node, 0.8), 70); this.world?.setPad(ev.node, 'corridor');
+        this.world?.ripple(NODES[ev.node].x, NODES[ev.node].y, kc, 1); this.kick(0.4);
+        await this.sleep(350);
+        break;
+      }
+      case 'missionDone': {
+        sfx.contract();
+        fx.confetti(pos(1), 120, 5); fx.pillar(pos(0), C.gold, 1.4, 10, 0.9);
+        for (let k = 0; k < 3; k++) fx.ring(pos(0), k % 2 ? col : C.gold, 4 + k * 2, 1.2, k * 0.15);
+        if (drone) this.world?.ripple(drone.x, drone.y, C.gold, 1.2);
+        await this.sleep(900);
+        break;
+      }
+      case 'shaftHacked': {
+        const x = SHAFTS[ev.shaft], gate = this.node(x.junction, 0.8).lerp(this.node(x.entry, 0.8), 0.45);
+        sfx.hack();
+        fx.bolt(() => pos(0.9), gate, col, 1.1);
+        await this.tween(1100, t => this.world?.setGate(ev.shaft, t > 0.1 ? col : null, t));
+        this.owners = { ...this.owners, [ev.shaft]: col };
+        fx.ring(this.node(x.entry), col, 3.4, 0.9); fx.burst(gate, col, 46, 3);
+        this.world?.ripple(NODES[x.entry].x, NODES[x.entry].y, col, 0.8);
+        sfx.unlock();
+        await this.sleep(450);
         break;
       }
       case 'tollPaid': {
-        this.float(at(), `mýtné −1`, C.danger);
+        say(`mýtné −1`, C.danger);
         const o = this.drones[ev.owner];
-        if (o) this.float(iso(o.x, o.y, 0.9), 'mýtné +1', C.phosphor);
+        if (o) { say('mýtné +1', C.phosphor, o); fx.fly(pos(0.9), () => pos(0.9, o), C.phosphor, 0.6); }
         sfx.energy();
         await this.sleep(350);
         break;
       }
-      case 'fragment':
-        this.float(at(), `+${ev.delta} ${KINDS[ev.kind].name.toLowerCase()}`, KINDS[ev.kind].color);
-        if (drone) { this.burst(drone.x, drone.y, 0.6, KINDS[ev.kind].color, 34, 80); this.rings.push({ x: drone.x, y: drone.y, z: 0.4, color: KINDS[ev.kind].color, t: 0, dur: 0.9, max: 1.1 }); }
+      case 'fragment': {
+        this.stride(i, 1.6);
+        const k = KINDS[ev.kind], from = this.node(ev.node, 0.9);
+        say(`+${ev.delta} ${k.name.toLowerCase()}`, k.color);
+        for (let j = 0; j < ev.delta; j++) fx.fly(from, () => pos(1.2), k.color, 0.5, j * 0.14, () => { fx.burst(pos(1.2), k.color, 26, 2.4); if (drone) drone.cargo[ev.kind]++; }, 1.4);
+        fx.ring(pos(0), k.color, 2.6, 0.9); fx.pillar(pos(0), k.color, 1, 6, 0.6);
+        if (drone) this.world?.ripple(drone.x, drone.y, k.color, 0.8);
         sfx.fragment();
-        await this.sleep(520);
+        await this.sleep(620);
         break;
+      }
       case 'interference':
-        if (ev.result === 'shielded') { this.float(at(), 'odstíněno', C.azure); if (drone) this.rings.push({ x: drone.x, y: drone.y, z: 0.4, color: C.azure, t: 0, dur: 0.7, max: 0.9 }); sfx.relay(); await this.sleep(350); break; }
-        if (ev.result === 'paid') { await this.sleep(120); break; }
-        this.glitch = this.reduced ? 0 : 0.5;
+        if (ev.result === 'shielded') { say('odstíněno', C.azure); fx.ring(pos(0.4), C.azure, 2, 0.7); sfx.relay(); await this.sleep(350); break; }
+        if (ev.result === 'paid') { fx.swirl(() => pos(0), C.phosphor, 0.6); await this.sleep(120); break; }
+        this.glitch = this.reduced ? 0 : 0.55; this.kick(0.35);
         sfx.noise();
-        if (drone) { this.burst(drone.x, drone.y, 0.4, C.danger, 18, 70); this.rings.push({ x: drone.x, y: drone.y, z: PAD_Z, color: C.danger, t: 0, dur: 0.7, max: 1.2 }); }
+        fx.burst(pos(0.4), C.danger, 34, 2.6); fx.ring(pos(0), C.danger, 2.6, 0.7);
+        for (let k = 0; k < 3; k++) fx.bolt(pos(0.1).add(V(Math.cos(k * 2.1) * 1.4, 0.2, Math.sin(k * 2.1) * 1.4)), () => pos(0.8), C.danger, 0.5);
         await this.sleep(450);
         break;
-      case 'stall': this.float(at(), 'příští tah stojí', C.danger); await this.sleep(300); break;
-      case 'boost': this.float(at(), `pohyb ${ev.delta > 0 ? '+' : '−'}${Math.abs(ev.delta)}`, ev.delta > 0 ? C.azure : C.danger); await this.sleep(300); break;
-      case 'terminalOpened': sfx.terminal(); await this.sleep(250); break;
+      case 'stall': say('příští tah stojí', C.danger); await this.sleep(300); break;
+      case 'boost': say(`pohyb ${ev.delta > 0 ? '+' : '−'}${Math.abs(ev.delta)}`, ev.delta > 0 ? C.azure : C.danger); await this.sleep(300); break;
+      case 'terminalOpened': fx.ring(pos(0), '#5bbcff', 2.2, 0.7); sfx.terminal(); await this.sleep(250); break;
       case 'moduleBought':
-        if (drone) { this.burst(drone.x, drone.y, 0.5, '#4fe0d0', 30, 70); this.rings.push({ x: drone.x, y: drone.y, z: 0.5, color: '#4fe0d0', t: 0, dur: 1, max: 1 }); }
+        fx.swirl(() => pos(0), '#2fe6cf', 0.9); fx.burst(pos(0.6), '#2fe6cf', 36, 2.4); fx.ring(pos(0), '#2fe6cf', 2.4, 1);
         sfx.unlock();
         await this.sleep(500);
         break;
-      case 'score': if (ev.why !== 'data') this.float(at(), `+${ev.delta} ${ev.label}`, '#ffd36a'); await this.sleep(ev.why === 'combo' ? 120 : 260); break;
-      case 'combo': sfx.combo(ev.n); if (drone) this.burst(drone.x, drone.y, 0.7, col, 8 + ev.n * 5, 90); break;
-      case 'comboLost': this.float(at(), 'série přerušena', C.danger); break;
-      case 'contractDone': sfx.contract(); if (drone) { this.confetti(drone.x, drone.y, 40); } await this.sleep(500); break;
-      case 'crateDropped': { this.crates.set(ev.node, this.clock); sfx.drop(); await this.sleep(260); break; }
+      case 'score': if (ev.why !== 'data') { say(`+${ev.delta} ${ev.label}`, C.gold); fx.burst(pos(1), C.gold, 12, 1.6); } await this.sleep(ev.why === 'combo' ? 120 : 260); break;
+      case 'combo': sfx.combo(ev.n); fx.burst(pos(0.8), col, 8 + ev.n * 6, 2.6); if (ev.n >= 3) fx.swirl(() => pos(0), col, 0.7); break;
+      case 'comboLost': say('série přerušena', C.danger); break;
+      case 'contractDone': sfx.contract(); fx.confetti(pos(1), 60); fx.ring(pos(0), C.phosphor, 3, 0.9); await this.sleep(500); break;
+      case 'crateDropped': this.addCrate(ev.node, this.clock); sfx.drop(); await this.sleep(260); break;
       case 'crate': {
-        this.crates.delete(ev.node);
-        const n = NODES[ev.node];
-        this.confetti(n.x, n.y, 46);
-        this.float(at(), ev.card ? CARDS[ev.card].name : '+2 energie', '#ffd36a');
+        this.stride(i, 1.4);
+        this.boxes.get(ev.node)?.o.root.removeFromParent(); this.boxes.delete(ev.node);
+        fx.confetti(this.node(ev.node, 0.7), 70); fx.pillar(this.node(ev.node), C.gold, 1, 7);
+        say(ev.card ? CARDS[ev.card].name : '+2 energie', C.gold);
         sfx.gift();
         await this.sleep(650);
         break;
       }
       case 'cardBought': case 'cardPlayed': {
-        if (drone) { this.rings.push({ x: drone.x, y: drone.y, z: 0.5, color: '#ffd36a', t: 0, dur: 0.9, max: 1.3 }); this.burst(drone.x, drone.y, 0.5, '#ffd36a', 22, 80); }
-        this.float(at(), CARDS[ev.card].name, '#ffd36a');
-        if (ev.e === 'cardPlayed' && ev.target !== undefined && this.drones[ev.target]) { const q = this.drones[ev.target]; this.bolts.push({ a: ev.player, b: ev.target, t: 0 }); this.rings.push({ x: q.x, y: q.y, z: 0.4, color: C.danger, t: -0.2, dur: 0.8, max: 1.3 }); }
+        fx.ring(pos(0), C.gold, 2.8, 0.9); fx.swirl(() => pos(0), C.gold, 0.8); fx.burst(pos(0.6), C.gold, 26, 2.4);
+        say(CARDS[ev.card].name, C.gold);
+        if (ev.e === 'cardPlayed' && ev.target !== undefined && this.drones[ev.target]) {
+          const q = this.drones[ev.target];
+          fx.bolt(() => pos(1), () => pos(0.8, q), ev.card === 'emp' ? C.azure : C.gold, 0.8); fx.ring(pos(0, q), C.danger, 2.8, 0.8, 0.2); this.kick(0.3);
+        }
         sfx.card();
         await this.sleep(600);
         break;
       }
-      case 'overclocked': sfx.energy(); this.float(at(), '+1 pole', C.azure); await this.sleep(150); break;
+      case 'overclocked': sfx.energy(); say('+1 pole', C.azure); fx.swirl(() => pos(0), C.azure, 0.5); await this.sleep(150); break;
       case 'swapped': case 'returned': {
         const pair = ev.e === 'swapped' ? [ev.player, ev.other] : [ev.player];
-        const from = pair.map(i => ({ d: this.drones[i], x: this.drones[i].x, y: this.drones[i].y }));
-        const to = ev.e === 'swapped' ? [from[1], from[0]] : [NODES[MAP.start]];
+        const from = pair.map(k => ({ d: this.drones[k], x: this.drones[k].x, y: this.drones[k].y, h: this.drones[k].h }));
+        const home = NODES[MAP.start], to = ev.e === 'swapped' ? [from[1], from[0]] : [{ x: home.x, y: home.y, h: home.h + TOP }];
         sfx.unlock();
-        from.forEach(f => { f.d.busy = true; });
-        await this.tween(800, t => from.forEach((f, i) => {
+        from.forEach(f => { f.d.busy = true; fx.ring(pos(0, f.d), '#ffffff', 2.4, 0.7); });
+        await this.tween(800, t => from.forEach((f, k) => {
           const e = ease(t);
-          f.d.x = f.x + (to[i].x - f.x) * e; f.d.y = f.y + (to[i].y - f.y) * e; f.d.z = Math.sin(Math.PI * t) * 2.4;
-          f.d.trail.push({ x: f.d.x, y: f.d.y, z: f.d.z, t: this.clock });
+          f.d.x = f.x + (to[k].x - f.x) * e; f.d.y = f.y + (to[k].y - f.y) * e; f.d.h = f.h + (to[k].h - f.h) * e; f.d.z = Math.sin(Math.PI * t) * 5;
+          fx.burst(pos(0.4, f.d), PLAYER_COLORS[pair[k]], 4, 0.7, { g: 0.2, life: 0.8, size: 0.4 });
         }));
-        from.forEach((f, i) => { f.d.tx = to[i].x; f.d.ty = to[i].y; f.d.z = 0; f.d.busy = false; });
+        from.forEach((f, k) => { Object.assign(f.d, { tx: to[k].x, ty: to[k].y, th: to[k].h, z: 0, busy: false }); fx.ring(pos(0, f.d), PLAYER_COLORS[pair[k]], 2.6, 0.7); });
         break;
       }
-      case 'duelOffered': sfx.alarm(); this.bolts.push({ a: ev.player, b: ev.rival, t: 0 }); await this.sleep(300); break;
+      case 'duelOffered': sfx.alarm(); fx.bolt(() => pos(0.9), () => pos(0.9, this.drones[ev.rival]), C.danger, 0.8); await this.sleep(300); break;
       case 'duelFought': {
-        this.bolts.push({ a: ev.player, b: ev.rival, t: 0 });
+        const q = this.drones[ev.rival];
+        if (drone && q) this.focusOn(V((drone.x + q.x) / 2, drone.h + 0.8, (drone.y + q.y) / 2), 1.4, 2);
+        this.dice.throw(ev.rolls, [col, PLAYER_COLORS[ev.rival]]);
         sfx.dice();
-        await this.sleep(950);
-        const w = this.drones[ev.won ? ev.player : ev.rival];
-        if (w) this.confetti(w.x, w.y, 30);
-        if (ev.stolen) this.float(at(), `ukradeno ${ev.stolen}`, '#ffd36a');
+        for (let k = 0; k < 4; k++) { if (q) fx.bolt(() => pos(0.9), () => pos(0.9, q), k % 2 ? col : PLAYER_COLORS[ev.rival], 0.3); await this.sleep(240); }
+        const w = ev.won ? ev.player : ev.rival, l = ev.won ? ev.rival : ev.player, a = this.drones[w], b = this.drones[l];
+        if (a) { fx.confetti(pos(1, a), 70); fx.pillar(pos(0, a), PLAYER_COLORS[w], 1.2, 8); }
+        if (b) fx.burst(pos(0.6, b), C.danger, 30, 3);
+        this.kick(0.6);
+        if (ev.stolen && a && b) { say(`ukradeno ${ev.stolen}`, C.gold, a); for (let k = 0; k < ev.stolen; k++) fx.fly(pos(1, b), () => pos(1, a), C.gold, 0.6, k * 0.15); }
         (ev.won ? sfx.contract : sfx.noise)();
-        await this.sleep(500);
+        await this.sleep(700);
         break;
       }
-      case 'stationEvent': case 'forecast': sfx.terminal(); this.wash = { color: EVENTS[ev.id].color, t: 0 }; await this.sleep(700); break;
-      case 'shiftEnded': this.shock = 1; sfx.alarm(); await this.sleep(700); break;
-      case 'shiftStarted': this.owners = {}; this.dark.clear(); this.power = this.reduced ? 1 : 0.15; await this.sleep(600); break;
-      case 'uploaded':
-        if (ev.remote) { this.float(at(), `+${ev.points} nahráno`, C.azure); if (drone) this.streams.push({ x: drone.x, y: drone.y, t: 0 }); sfx.fragment(); await this.sleep(700); break; }
-        this.shock = 1;
-        this.confetti(CORE.x, CORE.y, 60 + 25 * (ev.cargo[0] + ev.cargo[1] + ev.cargo[2]));
-        KINDS.forEach((k, i) => { for (let j = 0; j < ev.cargo[i]; j++) this.rings.push({ x: CORE.x, y: CORE.y, z: 0.4, color: k.color, t: -0.18 * (j + i), dur: 1.3, max: 4 }); });
-        this.rings.push({ x: CORE.x, y: CORE.y, z: 0, color: C.azure, t: 0, dur: 1.6, max: 6 }, { x: CORE.x, y: CORE.y, z: 0, color: col, t: -0.2, dur: 1.6, max: 5 });
-        if (drone) this.burst(drone.x, drone.y, 0.5, col, 50, 130);
-        sfx.arrive();
-        await this.sleep(1100);
+      case 'stationEvent': case 'forecast': sfx.terminal(); this.wash = { color: EVENTS[ev.id].color, t: 0 }; this.world?.ripple(0, 0, EVENTS[ev.id].color, 1.4, 11); await this.sleep(700); break;
+      case 'shiftEnded': this.shock = 1; if (this.world) { this.world.surge = 1; this.world.ripple(0, 0, C.danger, 1.6, 12); } sfx.alarm(); await this.sleep(700); break;
+      case 'shiftStarted':
+        this.owners = {}; this.dark.clear(); this.power = this.reduced ? 1 : 0.1; this.intro = this.reduced ? 0 : 1;
+        for (const x of MAP.shafts) this.world?.setGate(x.id, null);
+        this.world?.ripple(0, 0, C.azure, 1.8, 10);
+        await this.sleep(700);
         break;
-      case 'turnStarted': if (drone) this.rings.push({ x: drone.x, y: drone.y, z: PAD_Z, color: col, t: 0, dur: 0.8, max: 1.1 }); await this.sleep(200); break;
+      case 'uploaded': {
+        const orb = V(0, ORB, 0), list = KINDS.flatMap((k, j) => Array.from({ length: ev.cargo[j] }, () => k.color));
+        const land = (c: string) => () => { fx.burst(orb, c, 40, 4); fx.ring(V(0, 0.15, 0), c, 5, 1); this.world?.ripple(0, 0, c, 1.1); if (this.world) this.world.surge = Math.min(1.4, this.world.surge + 0.5); };
+        if (ev.remote) {
+          say(`+${ev.points} nahráno`, C.azure);
+          list.forEach((c, j) => fx.fly(pos(1), orb, c, 0.8, j * 0.15, land(c), 4));
+          if (drone) ev.cargo.forEach((n, j) => { drone.cargo[j] -= n; });
+          sfx.fragment();
+          await this.sleep(1000);
+          break;
+        }
+        this.focusOn(V(0, 1.6, 0), 1.45, 2.6);
+        await this.sleep(250);
+        list.forEach((c, j) => fx.fly(pos(1), orb, c, 0.7, j * 0.17, land(c), 2));
+        if (drone) drone.cargo = [0, 0, 0];
+        await this.sleep(700 + list.length * 170);
+        this.shock = 1; this.kick(0.8);
+        if (this.world) { this.world.surge = 1.1; this.world.ripple(0, 0, '#ffffff', 1.1, 16); this.world.ripple(0, 0, col, 1, 11); }
+        fx.confetti(orb, 120 + 40 * list.length, 7); fx.pillar(V(0, 0.2, 0), C.azure, 1.8, 18, 1.2);
+        fx.ring(V(0, 0.15, 0), C.azure, 14, 1.6); fx.ring(V(0, 0.15, 0), col, 11, 1.6, 0.15);
+        this.float(V(0, ORB + 2.4, 0), `+${ev.points}`, C.gold);
+        sfx.arrive();
+        await this.sleep(1200);
+        break;
+      }
+      case 'turnStarted': if (drone) { fx.ring(pos(0), col, 2.4, 0.8); fx.pillar(pos(0), col, 0.9, 6); } await this.sleep(200); break;
       case 'overseerMoved':
         sfx.alarm();
         for (const id of ev.path) {
-          const n = NODES[id], f = this.eye ?? { x: n.x, y: n.y }, x0 = f.x, y0 = f.y;
-          await this.tween(380, t => { this.eye = { x: x0 + (n.x - x0) * ease(t), y: y0 + (n.y - y0) * ease(t) }; });
-          if (ev.darkened.includes(id)) { this.dark.add(id); this.burst(n.x, n.y, 0.2, C.danger, 12, 40); sfx.noise(); }
+          const n = NODES[id], f = this.eye ?? { x: n.x, y: n.y, h: n.h };
+          await this.tween(380, t => { const e = ease(t); this.eye = { x: f.x + (n.x - f.x) * e, y: f.y + (n.y - f.y) * e, h: f.h + (n.h - f.h) * e }; });
+          if (ev.darkened.includes(id)) { this.dark.add(id); this.world?.setPad(id, 'interference'); fx.burst(this.node(id, 0.3), C.danger, 20, 2); fx.bolt(V(n.x, n.h + 2, n.y), this.node(id), C.danger, 0.4); sfx.noise(); }
         }
         await this.sleep(200);
         break;
     }
   }
-  private confetti(x: number, y: number, n: number) {
-    for (const col of ['#ffc24a', '#6dffb0', '#63d2ff', '#ff86d3']) this.burst(x, y, 0.7, col, Math.ceil(n / 4), 130);
-  }
-  private float([x, y]: Pt, text: string, color: string) {
-    const n = this.floats.filter(f => f.t < 0.5 && Math.abs(f.x - x) < 60).length;
-    this.floats.push({ x, y: y - n * 17, text, color, t: 0 });
-  }
-  private burst(x: number, y: number, z: number, color: string, n: number, v: number) {
-    if (this.reduced) return;
-    const [px, py] = iso(x, y, z);
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * 7, s = v * (0.3 + Math.random());
-      const max = 0.5 + Math.random() * 0.7;
-      this.parts.push({ x: px, y: py, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6 - v * 0.6, life: max, max, color, size: 1 + Math.random() * 2.2, g: v * 1.6 });
-    }
+  private kick(n: number) { if (!this.reduced) this.shock = Math.max(this.shock, n); }
+  private float(p: THREE.Vector3, text: string, color: string) {
+    const row = this.floats.filter(f => f.t < 0.6 && f.p.distanceTo(p) < 2).length;
+    this.floats.push({ p, text, color, t: 0, row });
   }
 
   // ---- smyčka ----
   private frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
-    const raw = Math.min(0.06, (now - this.last) / 1000);
+    const real = (now - this.last) / 1000, raw = Math.min(this.stage?.software ? 0.3 : 0.08, real);
     this.last = now;
     const dt = this.paused ? 0 : raw;
     this.clock += dt * this.speed;
@@ -440,270 +600,145 @@ export class Board {
       const due = this.sleeps.filter(s => s.at <= this.clock || this.skipping);
       if (due.length) { this.sleeps = this.sleeps.filter(s => !due.includes(s)); due.forEach(s => s.done()); }
     }
-    this.step(dt, dt * this.speed);
-    const d = this.desired(), e = this.user ? 1 : 1 - Math.exp(-raw * 5);
-    const still = Math.abs(d.x - this.cam.x) + Math.abs(d.y - this.cam.y) < 0.2 && Math.abs(d.k - this.cam.k) < 0.0005;
-    if (still) Object.assign(this.cam, d);
-    else { this.cam.x += (d.x - this.cam.x) * e; this.cam.y += (d.y - this.cam.y) * e; this.cam.k += (d.k - this.cam.k) * e; }
+    this.step(dt, dt * this.speed, raw);
+    if (this.stage) {
+      this.stage.watch(real);
+      // Bez grafické karty se 3D kreslí jen občas, aby hra odpovídala svižně.
+      if (!this.stage.software || now - this.drawn > 160) { this.drawn = now; this.stage.render(raw); }
+    }
     this.draw(raw);
     this.anchorBoxes = [];
     for (const a of this.anchors) {
-      const [sx, y] = this.screen(a.node, 0.85), half = a.el.offsetWidth / 2 + 4;
+      const [sx, y] = this.screen(a.node, 1.5), half = a.el.offsetWidth / 2 + 4;
       const x = Math.min(Math.max(sx, half), this.w - half);
       a.el.style.transform = `translate(${x.toFixed(1)}px, ${(y + (a.dy ?? 0)).toFixed(1)}px) translate(-50%, -100%)`;
       const ah = a.el.offsetHeight;
       this.anchorBoxes.push({ x: Math.round(x - half), y: Math.round(y + (a.dy ?? 0) - ah), w: half * 2, h: ah });
     }
   };
-  private step(dt: number, gdt: number) {
-    this.power = Math.min(1, this.power + dt / 1.6);
+  private step(dt: number, gdt: number, raw: number) {
+    const t = this.amb, calm = this.reduced;
+    this.power = Math.min(1, this.power + dt / 1.8);
+    this.intro = Math.max(0, this.intro - dt / 2);
     this.glitch = Math.max(0, this.glitch - dt);
-    this.shock = Math.max(0, this.shock - dt * 0.7);
-    for (const d of this.drones) {
-      if (!d.busy) { const k = 1 - Math.exp(-dt * 9); d.x += (d.tx - d.x) * k; d.y += (d.ty - d.y) * k; }
-      d.trail = d.trail.filter(t => this.clock - t.t < 0.9);
+    this.shock = Math.max(0, this.shock - dt * 1.1);
+    this.fx.calm = calm;
+    for (const [i, d] of this.drones.entries()) {
+      if (!d.busy) { const k = 1 - Math.exp(-dt * 9); d.x += (d.tx - d.x) * k; d.y += (d.ty - d.y) * k; d.h += (d.th - d.h) * k; }
+      const r = this.robots[i], p = this.state?.players[i];
+      if (!d.busy) r.yaw = 0;
+      if (p) r.set(d.cargo, p.modules, p.stalled);
+      r.place(d.x, d.h, d.y, d.z);
+      r.update(dt, t, calm, this.state?.current === i && this.state.phase !== 'over');
     }
-    for (const p of this.parts) { p.life -= gdt; p.x += p.vx * gdt; p.y += p.vy * gdt; p.vy += p.g * gdt; p.vx *= 1 - gdt * 1.5; }
-    this.parts = this.parts.filter(p => p.life > 0);
-    for (const b of [...this.bolts, ...this.streams]) b.t += gdt;
-    this.bolts = this.bolts.filter(b => b.t < 1); this.streams = this.streams.filter(b => b.t < 1.2);
+    for (const b of this.boxes.values()) b.o.update(dt, t, calm, Math.max(0, Math.min(1, (this.clock - b.at) / 0.9)));
+    if (this.eye && !this.warden) { this.warden = new Warden(); this.stage?.scene.add(this.warden.root); }
+    if (this.warden) { this.warden.root.visible = !!this.eye; if (this.eye) { this.warden.root.position.set(this.eye.x, this.eye.h + TOP, this.eye.y); this.warden.update(dt, t, calm); } }
+    if (this.world) this.world.visitors = this.drones.map((d, i) => ({ x: d.x, z: d.y, zone: this.zoneAt(i, d), active: this.state?.current === i }));
+    this.marks();
+    for (const b of this.beacons) b.update(t, calm);
+    this.dice.update(gdt);
+    this.fx.update(gdt);
+    if (this.world) { this.world.power = this.power; this.world.update(dt, t, calm); }
+    if (this.stage) {
+      const p = 0.25 + 0.75 * this.power;
+      this.stage.key.intensity = 2.1 * p; this.stage.scene.environmentIntensity = 0.75 * p;
+      this.stage.glow = Math.min(1, this.shock * 0.6 + (this.world?.surge ?? 0) * 0.5);
+      this.stage.shift = calm ? 0 : this.glitch * 0.5 + this.shock * 0.18; this.stage.tear = calm ? 0 : this.glitch;
+    }
     if (this.wash && (this.wash.t += gdt) > 1.6) this.wash = null;
     for (const f of this.floats) f.t += gdt;
     this.floats = this.floats.filter(f => f.t < 1.7);
-    for (const r of this.rings) r.t += gdt;
-    this.rings = this.rings.filter(r => r.t < r.dur);
+
+    const d = this.desired(), e = this.user ? 1 : 1 - Math.exp(-raw * (this.look ? 3.2 : 4.5));
+    const goal = this.walkGoal(), was = this.walk;
+    this.walk += (goal - this.walk) * (1 - Math.exp(-raw * (goal ? 2.6 : 2.1)));
+    if (!goal && this.walk < 0.004) this.walk = 0;
+    const me = this.state ? this.drones[this.state.current] : undefined;
+    if (me && goal) { this.from.set(me.x, me.h + 0.7, me.y); if (was < 0.02) this.walker.copy(this.from); else this.walker.lerp(this.from, 1 - Math.exp(-raw * 5)); this.walkYaw += (-Math.sin(this.heading) * 0.3 - this.walkYaw) * (1 - Math.exp(-raw * 1.6)); }
+    this.moved = this.walk > 0 || was > 0;
+    if (this.title && (this.title.t += gdt) > 2.6) this.title = null;
+    this.still = !this.moved && Math.abs(d.x - this.cam.x) + Math.abs(d.y - this.cam.y) < 0.4 && Math.abs(d.k - this.cam.k) < 0.001;
+    if (this.still) Object.assign(this.cam, d);
+    else { this.cam.x += (d.x - this.cam.x) * e; this.cam.y += (d.y - this.cam.y) * e; this.cam.k += (d.k - this.cam.k) * e; }
+    const q = calm ? 0 : this.shock * 7, sx = Math.sin(this.amb * 61) * q, sy = Math.cos(this.amb * 53) * q, fly = ease(this.intro);
+    const yaw = this.attract ? (calm ? 0 : Math.sin(t * 0.06) * 0.45) : -fly * 0.7;
+    const w = this.walk, flat = PITCH - fly * 0.3 - (this.attract ? 0.12 : 0);
+    this.aim(yaw + this.walkYaw * w, flat + (0.56 - flat) * w, DIST * (1 - fly * 0.25) * (1 - w) + 27 * w, { x: this.cam.x + sx, y: this.cam.y + sy, k: this.cam.k }, this.spotV.copy(this.walker).multiplyScalar(w));
+    if (fly > 0) this.still = false;
+  }
+  private spotV = V(0, 0, 0);
+  /** Ve kterém sálu figurka právě je (počítá se z místa, ne z pole, aby sál zhasl až po odchodu). */
+  private zoneAt(i: number, d: Drone): number {
+    const n = this.state && NODES[this.state.players[i]?.node];
+    if (n && Math.hypot(n.x - d.x, n.y - d.y) < 1) return n.zone;
+    let best = 99, zone = 0;
+    for (const m of MAP.nodes) { const l = Math.hypot(m.x - d.x, m.y - d.y); if (l < best) { best = l; zone = m.zone; } }
+    return zone;
+  }
+  /** Název sálu přes obrazovku, když do něj hráč vejde. */
+  private heralds(c: CanvasRenderingContext2D) {
+    const q = this.title;
+    if (!q) return;
+    const k = q.zone <= 3 ? KINDS[q.zone - 1] : null, color = k?.color ?? C.azure, a = Math.min(1, q.t / 0.3, (2.6 - q.t) / 0.5), { l, r, t } = this.insets, x = l + (this.w - l - r) / 2, y = t + 74, px = 56, grow = 1 - (1 - Math.min(1, q.t / 0.6)) ** 3;
+    c.save(); c.globalAlpha = Math.max(0, a); c.textAlign = 'center'; c.textBaseline = 'middle';
+    const g = c.createLinearGradient(x - 420, 0, x + 420, 0); g.addColorStop(0, 'rgba(2,10,16,0)'); g.addColorStop(0.3, 'rgba(2,10,16,.82)'); g.addColorStop(0.7, 'rgba(2,10,16,.82)'); g.addColorStop(1, 'rgba(2,10,16,0)');
+    c.fillStyle = g; c.fillRect(x - 420, y - px * 0.8, 840, px * 2.1);
+    c.fillStyle = color; c.fillRect(x - 210 * grow, y - px * 0.8, 420 * grow, 3); c.fillRect(x - 210 * grow, y + px * 1.3 - 3, 420 * grow, 3);
+    c.font = `800 ${px}px "Big Shoulders Stencil Display", sans-serif`; c.fillStyle = '#fff'; c.fillText(k ? `${q.zone}  ${k.zone.toUpperCase()}` : 'PŘEDSÍŇ JÁDRA', x, y);
+    c.font = `600 16px "IBM Plex Mono", monospace`; c.fillStyle = color; c.fillText(k ? `v archivu leží ${k.plural}` : 'ještě kousek a data jsou v bezpečí', x, y + px * 0.9);
+    c.restore();
+  }
+  /** Značky na plánu: kam se dá dojít, kudy povede cesta a pole pod myší. Přestaví se jen při změně. */
+  private marks() {
+    const p = this.preview, s = this.state, scene = this.stage?.scene, key = JSON.stringify([this.targets, p, s?.players[s.current]?.node, this.hover]);
+    if (key === this.marked || !scene) return;
+    this.marked = key;
+    for (const b of this.beacons) { b.root.removeFromParent(); b.dispose(); }
+    for (const m of this.path) { m.removeFromParent(); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    this.beacons = []; this.path = [];
+    const add = (id: string, color: string) => { const n = NODES[id], b = new Beacon(n.x, n.type === 'core' ? 0.1 : n.h + TOP, n.y, color); if (n.type === 'core') b.root.scale.set(3, 1, 3); this.beacons.push(b); scene.add(b.root); };
+    if (p && s) {
+      const from = s.players[s.current].node, all = new Set([from, ...p.nodes, ...p.ends]);
+      for (const a of new Set([from, ...p.nodes])) for (const b of NODES[a].next) if (all.has(b)) { const m = new THREE.Mesh(ribbon([a, b], 0.3, TOP + 0.08), flow(p.color, 1, 1.1)); m.renderOrder = 2; this.path.push(m); scene.add(m); }
+      for (const id of p.ends) add(id, p.color);
+    }
+    for (const g of this.targets) add(g.node, g.color);
+    this.hoverRing?.root.removeFromParent(); this.hoverRing = null;
+    if (this.hover && !this.targets.some(g => g.node === this.hover)) { const n = NODES[this.hover], b = new Beacon(n.x, n.h + TOP, n.y, '#ffffff'); b.root.children[1].visible = false; if (n.type === 'core') b.root.scale.setScalar(2.6); this.hoverRing = b; scene.add(b.root); }
   }
 
   private draw(raw: number) {
-    const c = this.ctx, t = this.amb, s = this.state;
-    const world = () => c.setTransform(this.dpr * this.cam.k, 0, 0, this.dpr * this.cam.k, this.dpr * this.cam.x, this.dpr * this.cam.y);
-    const screen = () => c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    screen();
+    const c = this.ctx, s = this.state;
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.globalCompositeOperation = 'source-over';
-    c.clearRect(0, 0, this.w, this.h); // pozadí kreslí CSS, gradient v každém snímku je drahý
-    world();
-    c.drawImage(this.station, WORLD.x, WORLD.y, WORLD.w, WORLD.h);
-    if (this.power < 1) this.darkness();
-
-    this.breath(c, t);
-    for (const id of this.dark) this.deadPad(c, id);
-    if (s) this.shaftState(c);
-    this.marks(c, t);
-    for (const r of this.rings) if (r.t > 0) {
-      const k = r.t / r.dur;
-      ellipse(c, r.x, r.y, r.z, r.max * (0.15 + 0.85 * (1 - (1 - k) ** 2)), null, rgba(r.color, (1 - k) * 0.9), 2.5 * (1 - k) + 0.5);
-    }
-
-    // Zásilky a figurky odzadu dopředu
-    const items: { k: number; d: () => void }[] = [];
-    for (const [id, at] of this.crates) { const n = NODES[id]; items.push({ k: n.x + n.y - 0.1, d: () => this.crate(c, n.x, n.y, Math.min(1, (this.clock - at) / 0.8)) }); }
-    if (s) this.drones.forEach((d, i) => items.push({ k: d.x + d.y, d: () => this.drone(c, d, i, s) }));
-    if (this.eye) { const e = this.eye; items.push({ k: e.x + e.y + 0.01, d: () => this.overseer(c, e, t) }); }
-    items.sort((a, b) => a.k - b.k).forEach(i => i.d());
-
-    c.globalCompositeOperation = 'lighter';
-    for (const p of this.parts) { c.globalAlpha = Math.max(0, p.life / p.max); c.fillStyle = p.color; c.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size); }
-    c.globalAlpha = 1;
-    this.links(c);
-    c.globalCompositeOperation = 'source-over';
-
-    screen();
-    c.drawImage(this.vignette, 0, 0, this.w, this.h);
-    if (s && !this.attract) { this.arrange(s); this.labels.draw(c, this.reduced ? 1 : raw); this.names(c, s); }
-    world();
+    c.clearRect(0, 0, this.w, this.h);
+    if (!this.stage) this.flat(c);
+    if (s && !this.attract && this.intro < 0.35) { this.arrange(s); this.labels.draw(c, this.reduced ? 1 : raw); this.names(c, s); }
     this.floating(c);
-    screen();
+    if (s && !this.attract && !this.small) this.heralds(c);
     if (this.wash) { c.globalCompositeOperation = 'lighter'; c.fillStyle = rgba(this.wash.color, 0.1 * Math.sin((Math.PI * this.wash.t) / 1.6)); c.fillRect(0, 0, this.w, this.h); c.globalCompositeOperation = 'source-over'; }
-    if (this.glitch > 0) this.tear(c);
   }
-
-  /** Náběh osvětlení: místnosti se rozsvítí postupně. Jakmile svítí všechno, nic se nekreslí. */
-  private darkness() {
-    const k = 0.2, m = this.mask, mc = this.maskCtx;
-    const w = Math.ceil(WORLD.w * k), h = Math.ceil(WORLD.h * k);
-    if (m.width !== w) { m.width = w; m.height = h; }
-    mc.setTransform(1, 0, 0, 1, 0, 0);
-    mc.globalCompositeOperation = 'source-over';
-    mc.clearRect(0, 0, w, h);
-    mc.fillStyle = `rgba(0,3,6,${(1 - this.power) * 0.9})`; mc.fillRect(0, 0, w, h);
-    mc.globalCompositeOperation = 'destination-out';
-    mc.setTransform(k, 0, 0, k, -WORLD.x * k, -WORLD.y * k);
-    const hole = (x: number, y: number, r: number, a: number) => drawGlow(mc, '#ffffff', x, y, r, a, r * 0.62);
-    for (const n of MAP.nodes) if (this.power > 0.2 + ((n.x + n.y) % 7) * 0.1) hole(...iso(n.x, n.y), 95, 0.7);
-    for (const d of this.drones) hole(...iso(d.x, d.y, 0.2), 190, 0.95);
-    hole(...iso(CORE.x, CORE.y, 0.4), 420, 0.75 * this.power);
-    this.ctx.drawImage(m, WORLD.x, WORLD.y, WORLD.w, WORLD.h);
-  }
-
-  /** Jediný pohyb v klidu: Jádro a data zvolna dýchají. */
-  private breath(c: CanvasRenderingContext2D, t: number) {
-    const b = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 1.15);
-    c.globalCompositeOperation = 'lighter';
-    for (const n of MAP.nodes) if (n.type === 'fragment' && !this.dark.has(n.id)) {
-      const [x, y] = iso(n.x, n.y, PAD_Z);
-      drawGlow(c, colorOf(n), x, y - 12, 46, (0.12 + 0.22 * b) * this.power, 38);
+  /** Náhradní plochý plán pro počítače bez 3D. */
+  private flat(c: CanvasRenderingContext2D) {
+    const u = this.cam.k * this.unit0;
+    c.lineCap = 'round';
+    for (const n of MAP.nodes) for (const id of n.next) {
+      const m = NODES[id], a = this.screen(n.id), b = this.screen(id);
+      c.strokeStyle = m.route === 'archive' ? rgba(KINDS[kindOfZone(m.zone)].color, 0.5) : m.route === 'shaft' ? rgba(C.gold, 0.5) : rgba(C.phosphor, 0.35);
+      c.lineWidth = u * 0.35; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke();
     }
-    const [cx, cy] = iso(CORE.x, CORE.y, ORB), r = 1 + this.shock * 1.4;
-    drawGlow(c, C.azure, cx, cy, 170 * r, (0.12 + 0.2 * b + this.shock * 0.4) * this.power);
-    drawGlow(c, C.ice, cx, cy, 34 * r, (0.2 + 0.25 * b + this.shock * 0.3) * this.power);
-    // Světlo pod figurkou hráče na tahu ukazuje, kde právě jsi.
-    this.drones.forEach((d, i) => { const [x, y] = iso(d.x, d.y, 0); drawGlow(c, PLAYER_COLORS[i], x, y, 96, this.state?.current === i ? 0.4 : 0.14, 52); });
-    c.globalCompositeOperation = 'source-over';
-  }
-
-  private shaftState(c: CanvasRenderingContext2D) {
-    for (const x of MAP.shafts) {
-      const e = NODES[x.entry], j = NODES[x.junction];
-      const own = this.owners[x.id];
-      const mx = j.x + (e.x - j.x) * 0.42, my = j.y + (e.y - j.y) * 0.42;
-      if (own) {
-        // Odemčená šachta: po stranách se rozběhnou světla v barvě majitele a zůstanou svítit.
-        const path = [j, ...MAP.nodes.filter(n => n.shaft === x.id), NODES[x.exit]];
-        let left = Math.max(0, (this.clock - own.at) * 5);
-        c.lineCap = 'round';
-        for (let i = 0; i + 1 < path.length && left > 0; i++) {
-          const a = path[i], b = path[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y), q0 = 0.75 / l, q = Math.min(1 - q0, left / l), dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
-          left -= l;
-          if (q <= q0) continue;
-          for (const sd of [0.36, -0.36]) for (const [w, al] of [[9, 0.22], [2.6, 0.95]]) {
-            c.strokeStyle = rgba(own.color, al); c.lineWidth = w;
-            c.beginPath(); c.moveTo(...iso(a.x + (b.x - a.x) * q0 - dy * sd, a.y + (b.y - a.y) * q0 + dx * sd)); c.lineTo(...iso(a.x + (b.x - a.x) * q - dy * sd, a.y + (b.y - a.y) * q + dx * sd)); c.stroke();
-          }
-        }
-        c.lineCap = 'butt';
-      } else {
-        // Zámek: zavřená vrata napříč šachtou
-        const dx = Math.sign(e.x - j.x) * +(Math.abs(e.x - j.x) > 0.1), dy = Math.sign(e.y - j.y) * +(Math.abs(e.y - j.y) > 0.1);
-        const hx = dy * 0.4, hy = dx * 0.4, H = 0.34;
-        const h = this.hack?.shaft === x.id ? (this.clock - this.hack.t0) / this.hack.dur : -1;
-        const open = h > 0.8 ? (h - 0.8) / 0.2 : 0;
-        const col = h >= 0 ? this.hack!.color : '#ffd36a';
-        const top = H * (1 - open);
-        poly(c, [iso(mx - hx, my - hy), iso(mx + hx, my + hy), iso(mx + hx, my + hy, top), iso(mx - hx, my - hy, top)], 'rgba(40,32,14,.95)', rgba(col, 0.85), 1.6);
-        const [lx, ly] = iso(mx, my, H * 0.6);
-        if (open < 0.5) icon(c, 'lock', lx, ly - 3, 11, col, '#1a1405');
-        if (h >= 0) {
-          c.strokeStyle = rgba(col, 0.25); c.lineWidth = 5; c.beginPath(); c.arc(lx, ly, 24, 0, 7); c.stroke();
-          c.strokeStyle = col; c.beginPath(); c.arc(lx, ly, 24, -Math.PI / 2, -Math.PI / 2 + Math.min(1, h / 0.8) * Math.PI * 2); c.stroke();
-        }
-      }
+    const sign = { power: 'bolt', fragment: 'photo', interference: 'warn', terminal: 'screen', dock: 'gear', start: 'home', vault: 'lock', tube: 'drop' } as const;
+    for (const n of MAP.nodes) {
+      const type = this.typeOf(n.id), col = colorOf(n, type), [x, y] = this.screen(n.id), r = u * (type === 'core' ? 2.2 : type === 'corridor' ? 0.3 : 0.7), g = type === 'fragment' ? KIND_SIGN[kindOfZone(n.zone)] : sign[type as keyof typeof sign];
+      c.fillStyle = mix('#07161f', col, 0.2); c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.ellipse(x, y, r, r * 0.8, 0, 0, 7); c.fill(); c.stroke();
+      if (g) icon(c, g, x, y, r * 0.55, col);
     }
+    for (const id of this.boxes.keys()) { const [x, y] = this.screen(id, 0.8); icon(c, 'gem', x, y, u * 0.35, C.gold); }
+    for (const g of [...this.targets, ...(this.preview?.ends ?? []).map(node => ({ node, color: this.preview!.color }))]) { const [x, y] = this.screen(g.node); c.strokeStyle = g.color; c.lineWidth = 4; c.beginPath(); c.ellipse(x, y, u, u * 0.8, 0, 0, 7); c.stroke(); }
+    this.drones.forEach((d, i) => { const [x, y] = this.at(d.x, d.y, d.h + d.z + 0.6); c.fillStyle = PLAYER_COLORS[i]; c.strokeStyle = '#04090c'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, u * 0.5, 0, 7); c.fill(); c.stroke(); });
   }
 
-  /** Pole zhasnuté Správcem se změní na rušení. */
-  private deadPad(c: CanvasRenderingContext2D, id: string) {
-    const n = NODES[id], [x, y] = iso(n.x, n.y, PAD_Z);
-    c.globalAlpha = 0.8; c.fillStyle = '#05090c'; c.beginPath(); c.ellipse(x, y, 46, 24, 0, 0, 7); c.fill(); c.globalAlpha = 1;
-    drawPad(c, n, 'interference');
-  }
-
-  private marks(c: CanvasRenderingContext2D, t: number) {
-    const p = this.preview, s = this.state;
-    if (p && s) {
-      // Cesta, kterou hráč ujde: plná čára v jeho barvě, na konci kruh.
-      const from = s.players[s.current].node, all = new Set([from, ...p.nodes, ...p.ends]), on = new Set([from, ...p.nodes]);
-      c.lineCap = 'round';
-      for (const [w, col] of [[11, 'rgba(2,8,12,.7)'], [6, p.color]] as const) {
-        c.strokeStyle = col; c.lineWidth = w;
-        for (const a of on) for (const b of NODES[a].next) if (all.has(b)) { c.beginPath(); c.moveTo(...iso(NODES[a].x, NODES[a].y, PAD_Z)); c.lineTo(...iso(NODES[b].x, NODES[b].y, PAD_Z)); c.stroke(); }
-      }
-      c.lineCap = 'butt';
-      for (const id of p.ends) this.beacon(c, id, p.color, t);
-    }
-    for (const g of this.targets) this.beacon(c, g.node, g.color, t);
-    if (this.hover) { const n = NODES[this.hover]; ellipse(c, n.x, n.y, PAD_Z, 0.6, null, '#ffffff', 2); }
-  }
-  /** Pole, kam se dá dojít: silný kruh a sloup světla. */
-  private beacon(c: CanvasRenderingContext2D, id: string, color: string, t: number) {
-    const n = NODES[id], [x, y] = iso(n.x, n.y, PAD_Z), k = this.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * 2.2);
-    const g = c.createLinearGradient(0, y, 0, y - 80);
-    g.addColorStop(0, rgba(color, 0.5)); g.addColorStop(1, rgba(color, 0));
-    c.fillStyle = g; c.beginPath(); c.moveTo(x - 40, y); c.ellipse(x, y, 40, 20, 0, Math.PI, 0, true); c.lineTo(x + 34, y - 80); c.lineTo(x - 34, y - 80); c.closePath(); c.fill();
-    ellipse(c, n.x, n.y, PAD_Z, 0.64, null, 'rgba(2,8,12,.8)', 7);
-    ellipse(c, n.x, n.y, PAD_Z, 0.64, null, color, 3.5);
-    ellipse(c, n.x, n.y, PAD_Z, 0.72 + 0.06 * k, null, rgba(color, 0.5 - 0.3 * k), 2);
-  }
-
-  private drone(c: CanvasRenderingContext2D, d: Drone, i: number, s: GameState) {
-    const col = PLAYER_COLORS[i], sides = PLAYER_SIDES[i], active = s.current === i && s.phase !== 'over';
-    const p = s.players[i];
-    // stopa
-    c.globalCompositeOperation = 'lighter';
-    d.trail.forEach((q, k) => {
-      const a = 1 - (this.clock - q.t) / 0.9;
-      const [x, y] = iso(q.x, q.y, 0.35 + q.z);
-      c.globalAlpha = a * 0.7; c.fillStyle = col;
-      const w = 1 + ((k * 7) % 4);
-      c.fillRect(x - w / 2 + ((k * 13) % 9) - 4, y - 1 + ((k * 5) % 7) - 3, w * 1.6, w);
-    });
-    c.globalAlpha = 1;
-    c.globalCompositeOperation = 'source-over';
-    const K = active ? 1.5 : 1.1, hov = 0.26 + d.z;
-    // Podstavec v barvě hráče; kdo je na tahu, má navíc jasný kruh.
-    ellipse(c, d.x, d.y, PAD_Z, 0.4 * K, 'rgba(2,8,12,.78)', rgba(col, 0.9), 2);
-    if (active) { ellipse(c, d.x, d.y, PAD_Z, 0.66, null, col, 4); ellipse(c, d.x, d.y, PAD_Z, 0.74, null, 'rgba(255,255,255,.85)', 1.2); }
-    // tryska
-    c.globalCompositeOperation = 'lighter';
-    const [jx, jy] = iso(d.x, d.y, hov - 0.1);
-    drawGlow(c, col, jx, jy + 6, 18 * K, 0.7, 11 * K);
-    c.globalCompositeOperation = 'source-over';
-    const R = 0.34 * K, yaw = 0.5;
-    const ring = (z: number, r: number): Pt[] => Array.from({ length: sides }, (_, k) => { const a = yaw + (k / sides) * Math.PI * 2; return iso(d.x + Math.cos(a) * r, d.y + Math.sin(a) * r, z); });
-    const b = ring(hov, R * 0.78), m = ring(hov + 0.19 * K, R), tp = ring(hov + 0.36 * K, R * 0.68);
-    const band = (lo: Pt[], hi: Pt[], base: number) => {
-      const order = lo.map((_, k) => k).sort((a, q) => lo[a][1] + lo[(a + 1) % sides][1] - (lo[q][1] + lo[(q + 1) % sides][1]));
-      for (const k of order) {
-        const n = (k + 1) % sides, sh = (hi[k][0] + hi[n][0]) / 2 - iso(d.x, d.y)[0];
-        poly(c, [lo[k], lo[n], hi[n], hi[k]], mix('#0a1218', col, Math.max(0.12, Math.min(0.85, base - sh * 0.011))), rgba('#0a1218', 0.5), 0.8);
-      }
-    };
-    band(b, m, 0.34);
-    c.beginPath(); m.forEach(([x, y], k) => (k ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.strokeStyle = '#fff'; c.lineWidth = active ? 2 : 1.2; c.stroke();
-    band(m, tp, 0.62);
-    poly(c, tp, col, '#fff', 1);
-    // kupole a oko
-    const [ex, ey] = iso(d.x, d.y, hov + 0.39 * K);
-    c.fillStyle = '#071016'; c.beginPath(); c.ellipse(ex, ey, 8 * K, 6 * K, 0, 0, 7); c.fill();
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(ex, ey + 0.6, 2.7 * K, 0, 7); c.fill();
-    if (p?.modules.includes('shield')) { c.strokeStyle = rgba(C.azure, 0.75); c.lineWidth = 1.6; c.beginPath(); c.ellipse(ex, ey + 6 * K, 29 * K, 24 * K, 0, 0, 7); c.stroke(); }
-    if (p?.modules.includes('servo')) { const [sx, sy] = iso(d.x, d.y, hov); c.strokeStyle = rgba('#4fe0d0', 0.9); c.lineWidth = 1.8; for (const q of [-1, 1]) { c.beginPath(); c.moveTo(sx + q * 15 * K, sy + 2); c.lineTo(sx + q * 21 * K, sy + 8 * K); c.stroke(); } }
-    if (p?.modules.includes('converter')) { c.fillStyle = C.phosphor; c.beginPath(); c.arc(ex, ey - 9 * K, 2.8 * K, 0, 7); c.fill(); }
-    // Náklad v řadě pod figurkou, aby bylo vidět, kdo co veze.
-    if (p) { const bag = KINDS.flatMap((q, j) => Array.from({ length: Math.min(4, p.cargo[j]) }, () => q.color)), [gx, gy] = iso(d.x, d.y, PAD_Z); bag.forEach((q, j) => icon(c, 'gem', gx + (j - (bag.length - 1) / 2) * 13, gy + 20 * K, 9, q)); }
-    if (p?.stalled) icon(c, 'warn', ex + 19 * K, ey - 4, 8, C.danger, '#ffffff');
-  }
-
-  /** Zásilka: bedna se světelným sloupem, která se snese shora. */
-  private crate(c: CanvasRenderingContext2D, x: number, y: number, k: number) {
-    const z = PAD_Z + 0.12 + (1 - ease(k)) * 5, r = 0.23;
-    const [bx, by] = iso(x, y, PAD_Z), col = '#ffd36a';
-    const g = c.createLinearGradient(0, by, 0, by - 70);
-    g.addColorStop(0, rgba(col, 0.35)); g.addColorStop(1, rgba(col, 0));
-    c.fillStyle = g; c.fillRect(bx - 17, by - 70, 34, 70);
-    ellipse(c, x, y, PAD_Z, 0.44, 'rgba(2,8,12,.6)', col, 2);
-    const q = (a: number, b: number, h: number) => iso(x + a * r, y + b * r, z + h);
-    poly(c, [q(-1, 1, 0), q(1, 1, 0), q(1, 1, 0.34), q(-1, 1, 0.34)], '#b9842c', '#ffe9b0', 0.8);
-    poly(c, [q(1, -1, 0), q(1, 1, 0), q(1, 1, 0.34), q(1, -1, 0.34)], '#8a5f1b', '#ffe9b0', 0.8);
-    poly(c, [q(-1, -1, 0.34), q(1, -1, 0.34), q(1, 1, 0.34), q(-1, 1, 0.34)], '#ffd36a', '#fff', 0.8);
-    c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.beginPath(); c.moveTo(...q(0, 1, 0)); c.lineTo(...q(0, 1, 0.34)); c.lineTo(...q(0, -1, 0.34)); c.moveTo(...q(1, 0, 0)); c.lineTo(...q(1, 0, 0.34)); c.lineTo(...q(-1, 0, 0.34)); c.stroke();
-    if (k < 1) { const [px, py] = iso(x, y, z + 1.1); c.fillStyle = rgba(col, 0.75); c.beginPath(); c.ellipse(px, py, 24, 15, 0, Math.PI, 0); c.fill(); c.strokeStyle = rgba('#fff', 0.6); c.lineWidth = 1; for (const s of [-24, 0, 24]) { c.beginPath(); c.moveTo(px + s, py); c.lineTo(...q(0, 0, 0.34)); c.stroke(); } }
-  }
-  /** Blesky mezi drony a proud dat do Jádra. */
-  private links(c: CanvasRenderingContext2D) {
-    for (const b of this.bolts) {
-      const p = this.drones[b.a], q = this.drones[b.b];
-      if (!p || !q) continue;
-      const [x0, y0] = iso(p.x, p.y, 0.6), [x1, y1] = iso(q.x, q.y, 0.6), seed = this.reduced ? 1 : Math.floor(b.t * 18);
-      c.strokeStyle = rgba('#ffb08a', 1 - b.t); c.lineWidth = 2.4;
-      c.beginPath(); c.moveTo(x0, y0);
-      for (let i = 1; i < 9; i++) c.lineTo(x0 + ((x1 - x0) * i) / 9 + Math.sin(seed * 7 + i * 5) * 12, y0 + ((y1 - y0) * i) / 9 + Math.cos(seed * 5 + i * 9) * 12);
-      c.lineTo(x1, y1); c.stroke();
-    }
-    for (const m of this.streams) {
-      const [x0, y0] = iso(m.x, m.y, 0.6), [x1, y1] = iso(CORE.x, CORE.y, 1.6);
-      for (let i = 0; i < 22; i++) { const k = m.t * 1.5 - i * 0.03; if (k > 0 && k < 1) drawGlow(c, C.azure, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k - Math.sin(k * Math.PI) * 110, 10, 0.9, 6); }
-    }
-  }
   // ---- popisky ----
   /** Panely rozhraní nad plánem; stačí je občas změřit. */
   private measure(now: number) {
@@ -715,101 +750,103 @@ export class Board {
       return { x: Math.round(r.left - o.left), y: Math.round(r.top - o.top), w: Math.round(r.width), h: Math.round(r.height) };
     });
   }
-  private typeOf(id: string): FieldType { return this.dark.has(id) ? 'interference' : NODES[id].type; }
-  /** Rozmístí popisky. Počítá se jen tehdy, když se něco změnilo. */
+  /** Rozmístí popisky. Počítá se jen tehdy, když se něco změnilo; za jízdy kamery jen občas. */
   private arrange(s: GameState) {
-    this.measure(performance.now());
-    const { x: cx, y: cy, k } = this.cam, me = s.players[s.current].node;
-    const sign = JSON.stringify([cx.toFixed(1), cy.toFixed(1), k.toFixed(4), this.w, this.h, s.current, s.players.map(p => p.node), Object.keys(this.owners), [...this.dark], [...this.crates.keys()], this.preview?.ends, this.ui, this.anchorBoxes]);
-    if (sign === this.laid) return;
-    this.laid = sign;
-    const size = Math.round(Math.max(11, Math.min(14, (11.5 * k) / 0.84)) * 2) / 2;
+    const now = performance.now();
+    this.measure(now);
+    const k = this.k, me = s.players[s.current].node, { x: cx, y: cy } = this.cam;
+    const sign = JSON.stringify([this.still && [cx.toFixed(0), cy.toFixed(0), k.toFixed(3)], this.w, this.h, s.current, s.players.map(p => p.node), Object.keys(this.owners), [...this.dark], [...this.boxes.keys()], this.preview?.ends, this.ui, this.still && this.anchorBoxes]);
+    if (sign === this.laid && (this.still || now - this.laidAt < 500)) return;
+    this.laid = sign; this.laidAt = now;
+    const size = Math.round(Math.max(11, Math.min(14, 11.5 * k)) * 2) / 2;
 
     // Figurky a pole: figurky se zakrýt nesmí, pole jen v nouzi.
     const here = new Set(s.players.map(p => p.node)), blocks: Box[] = [...this.ui, ...this.anchorBoxes];
     for (const id of here) {
-      const [x, y] = this.screen(id, PAD_Z), g = k * (id === me ? 1.35 : 1), wide = id === MAP.start ? 1.5 : 1;
-      blocks.push({ x: x - 30 * g * wide, y: y - 46 * g, w: 60 * g * wide, h: 62 * g });
+      const [x, y] = this.screen(id), g = k * (id === me ? 1.2 : 1), wide = id === MAP.start ? 1.7 : 1;
+      blocks.push({ x: x - 26 * g * wide, y: y - 52 * g, w: 52 * g * wide, h: 64 * g });
     }
     { // jmenovka hráče na tahu
-      const [x, y] = iso(...this.spot(s, s.current), 1.22), w = this.labels.name(s.players[s.current].name, PLAYER_COLORS[s.current], true).w;
-      blocks.push({ x: x * k + cx - w / 2, y: y * k + cy - 32, w, h: 32 });
+      const [x, y] = this.at(...this.tip(s.current)), w = this.labels.name(s.players[s.current].name, PLAYER_COLORS[s.current], true).w;
+      blocks.push({ x: x - w / 2, y: y - 32, w, h: 32 });
     }
-    const soft = MAP.nodes.filter(n => n.type !== 'corridor').flatMap(n => { const [x, y] = this.screen(n.id, PAD_Z); const b = { x: x - 17 * k, y: y - 34 * k, w: 34 * k, h: 48 * k }; return n.type === 'fragment' ? [b, b, b] : [b]; });
+    const soft = MAP.nodes.filter(n => n.type !== 'corridor').flatMap(n => { const [x, y] = this.screen(n.id); const b = { x: x - 17 * k, y: y - 36 * k, w: 34 * k, h: 50 * k }; return n.type === 'fragment' ? [b, b, b] : [b]; });
 
     const wants: Want[] = [];
     if (this.small) wants.push(this.wantZone(NODES[me].zone));
-    if (k >= 0.4) {
-      const sprite = this.labels.core(Math.max(0.8, Math.min(1.5, Math.round((k / 0.84) * 10) / 10))), [x, y] = iso(CORE.x, CORE.y, ORB);
-      wants.push({ key: 'core', sprite, x: x * k + cx, y: y * k + cy, spots: [[0, -30 * k - sprite.h / 2]] });
+    if (k >= 0.35) {
+      const sprite = this.labels.core(Math.max(0.8, Math.min(1.5, Math.round(k * 10) / 10))), at = () => this.at(0, 0, ORB + 1.5), [x, y] = at();
+      wants.push({ key: 'core', sprite, x, y, at, spots: [[0, -sprite.h / 2]] });
     }
     for (const id of this.preview?.ends ?? []) wants.push(this.wantEnd(id, size + 1));
-    if (k >= 0.5 && !this.anchors.length && !this.preview && s.players[s.current].control === 'human') wants.push(...this.wantRoutes(me, size));
+    if (k >= 0.5 && this.walk < 0.3 && !this.anchors.length && !this.preview && s.players[s.current].control === 'human') wants.push(...this.wantRoutes(me, size));
     if (k >= 0.55) wants.push(...this.wantCaptions(me, here, size));
     this.labels.layout(wants, blocks, soft, { x: 4, y: 4, w: this.w - 8, h: this.h - 8 });
   }
+  /** Místo nad hlavou figurky. */
+  private tip(i: number): [number, number, number] { const d = this.drones[i]; return [d.x, d.y, d.h + d.z + (this.state?.current === i ? 2.35 : 1.85)]; }
   /** Na malé obrazovce není vidět celá stanice, proto se napíše, kde hráč právě je. */
   private wantZone(z: number): Want {
     const q = z >= 1 && z <= 3 ? KINDS[z - 1] : null;
-    const sprite = q ? this.labels.pill(`${z} ${q.zone}: ${q.plural}`, q.color, 12.5, 'gem') : this.labels.pill(z === 0 ? 'Start' : 'Předsíň Jádra', C.azure, 12.5);
+    const sprite = q ? this.labels.pill(`${z} ${q.zone}: ${q.plural}`, q.color, 12.5, KIND_SIGN[z - 1]) : this.labels.pill(z === 0 ? 'Start' : 'Předsíň Jádra', C.azure, 12.5);
     return { key: `zone${z}`, sprite, x: this.insets.l + 8, y: this.insets.t + 6, spots: [[sprite.w / 2, sprite.h / 2]] };
   }
   /** Na jakém poli hráč skončí s vybranou kostkou. */
   private wantEnd(id: string, size: number): Want {
-    const type = this.typeOf(id), k = this.cam.k, [x, y] = this.screen(id, PAD_Z);
-    const sprite = this.labels.pill(CAPTION[type] ?? (type === 'core' ? 'Jádro' : type === 'junction' ? 'Rozcestí' : 'Chodba'), colorOf(NODES[id], type), size);
-    return { key: `end${id}`, sprite, x, y, spots: [[0, 26 * k + sprite.h / 2], [sprite.w / 2 + 42 * k, 0], [-sprite.w / 2 - 42 * k, 0], [0, -46 * k - sprite.h / 2]] };
+    const type = this.typeOf(id), k = this.k, at = () => this.screen(id), [x, y] = at();
+    const sprite = this.labels.pill(captionOf(NODES[id], type) ?? (type === 'core' ? 'Jádro' : type === 'junction' ? 'Rozcestí' : 'Chodba'), colorOf(NODES[id], type), size);
+    return { key: `end${id}`, sprite, x, y, at, spots: [[0, 26 * k + sprite.h / 2], [sprite.w / 2 + 42 * k, 0], [-sprite.w / 2 - 42 * k, 0], [0, -56 * k - sprite.h / 2]] };
   }
   /** Názvy tras u rozcestí, ke kterému hráč na tahu přijde; při rozhodování je nahradí tlačítka. */
   private wantRoutes(me: string, size: number): Want[] {
     let at = me;
     if (NODES[me].route) return [];
     for (let i = 0; i < 12 && NODES[at].type !== 'junction' && NODES[at].next.length; i++) at = NODES[at].next[0];
-    const j = NODES[at], k = this.cam.k;
+    const j = NODES[at], k = this.k;
     if (j.type !== 'junction') return [];
-    return [...j.next].sort((a, b) => +!!NODES[b].shaft - +!!NODES[a].shaft).map(id => { // šachta první: má jisté místo uvnitř
+    return [...j.next].sort((a, b) => +!!NODES[b].shaft - +!!NODES[a].shaft).map(id => {
       const n = NODES[id], shaft = n.route === 'shaft', archive = n.route === 'archive', l = Math.hypot(n.x - j.x, n.y - j.y);
-      const leader = shaft ? '#ffd36a' : archive ? KINDS[kindOfZone(n.zone)].color : C.phosphor;
-      const sprite = this.labels.pill(shaft ? 'Šachta: zkratka' : archive ? 'Archiv: data' : 'Chodba: energie', leader, size, shaft ? (this.owners[SHAFT_AT[at].id] ? 'open' : 'lock') : archive ? 'gem' : 'bolt');
-      const f = shaft ? 2.9 / l : 0.7, [x, y] = iso(j.x + (n.x - j.x) * f, j.y + (n.y - j.y) * f), w = sprite.w / 2, h = sprite.h / 2;
-      const spots: Pt[] = shaft ? [[0, 0]] : []; // šachta je prázdná, popisek se vejde přímo do ní
-      for (const q of [26, 56, 90]) spots.push([0, -h - q * k], [0, h + q * k], [w + q * k, -h - 12 * k], [-w - q * k, -h - 12 * k], [w + q * k, h + 16 * k], [-w - q * k, h + 16 * k], [w, -h - q * k], [-w, -h - q * k], [w, h + q * k], [-w, h + q * k]);
-      return { key: `way${id}`, sprite, x: x * k + this.cam.x, y: y * k + this.cam.y, leader, spots };
+      const leader = shaft ? C.gold : archive ? KINDS[kindOfZone(n.zone)].color : C.phosphor;
+      const sprite = this.labels.pill(shaft ? 'Šachta: zkratka' : archive ? `Archiv: ${KINDS[kindOfZone(n.zone)].plural}` : 'Chodba: energie', leader, size, shaft ? (this.owners[SHAFT_AT[at].id] ? 'open' : 'lock') : archive ? KIND_SIGN[kindOfZone(n.zone)] : 'bolt');
+      const f = shaft ? Math.min(0.75, 2.6 / l) : 0.72, here = () => this.at(j.x + (n.x - j.x) * f, j.y + (n.y - j.y) * f, j.h + (n.h - j.h) * f + TOP), [x, y] = here(), w = sprite.w / 2, h = sprite.h / 2;
+      const spots: Pt[] = [];
+      for (const q of [18, 40, 70, 100]) spots.push([0, -h - q * k], [0, h + q * k], [w + q * k, 0], [-w - q * k, 0], [w + q * k, -h - 12 * k], [-w - q * k, -h - 12 * k], [w + q * k, h + 16 * k], [-w - q * k, h + 16 * k], [w, -h - q * k], [-w, -h - q * k], [w, h + q * k], [-w, h + q * k]);
+      return { key: `way${id}`, sprite, x, y, at: here, leader, spots };
     });
   }
   /** Popisky polí: data a doky vždy, ostatní jen kousek před figurkou nebo při velkém přiblížení. */
   private wantCaptions(me: string, here: Set<string>, size: number): Want[] {
-    const k = this.cam.k, near = new Set<string>();
+    const k = this.k, near = new Set<string>();
     let edge = [me];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       edge = edge.flatMap(id => NODES[id].next.filter(t => NODES[id].shaft || !NODES[t].shaft || this.owners[NODES[t].shaft!]));
       edge.forEach(id => near.add(id));
     }
-    const rank = (id: string) => { const type = this.typeOf(id); return type === 'fragment' ? 0 : type === 'dock' ? 1 : near.has(id) ? 2 : k >= 1.35 ? 3 : 9; };
+    const rank = (id: string) => { const type = this.typeOf(id); return near.has(id) ? (type === 'fragment' || type === 'vault' ? 0 : 1) : type === 'vault' ? 2 : type === 'fragment' ? 3 : type === 'dock' || type === 'tube' ? 4 : k >= 1.5 && this.walk === 0 ? 5 : 9; };
     const want = (key: string, id: string, text: string, col: string, px: number): Want => {
-      const sprite = this.labels.caption(text, col, px), [x, y] = this.screen(id, PAD_Z);
-      return { key, sprite, x, y, spots: [[0, 22 * k + sprite.h / 2], [sprite.w / 2 + 34 * k, 10 * k], [-sprite.w / 2 - 34 * k, 10 * k]] };
+      const sprite = this.labels.caption(text, col, px), at = () => this.screen(id), [x, y] = at();
+      return { key, sprite, x, y, at, spots: [[0, 22 * k + sprite.h / 2], [sprite.w / 2 + 30 * k, 6 * k], [-sprite.w / 2 - 30 * k, 6 * k]] };
     };
     const free = (id: string) => !here.has(id) && !this.preview?.ends.includes(id);
     return [
-      ...MAP.nodes.map(n => n.id).filter(id => CAPTION[this.typeOf(id)] && free(id) && rank(id) < 9 && !this.crates.has(id)).sort((a, b) => rank(a) - rank(b)).map(id => {
+      ...MAP.nodes.map(n => n.id).filter(id => CAPTION[this.typeOf(id)] && free(id) && rank(id) < 9 && !this.boxes.has(id)).sort((a, b) => rank(a) - rank(b)).map(id => {
         const type = this.typeOf(id);
-        return want(`cap${id}`, id, CAPTION[type]!, mix(colorOf(NODES[id], type), '#ffffff', type === 'interference' ? 0.35 : 0.2), type === 'fragment' ? size + 0.5 : size - 0.5);
+        return want(`cap${id}`, id, captionOf(NODES[id], type)!, mix(colorOf(NODES[id], type), '#ffffff', type === 'interference' ? 0.35 : 0.2), type === 'fragment' || type === 'vault' ? size + 0.5 : size - 0.5);
       }),
-      ...[...this.crates.keys()].filter(free).map(id => want(`box${id}`, id, 'Zásilka', '#ffd36a', size - 0.5)),
+      ...[...this.boxes.keys()].filter(free).map(id => want(`box${id}`, id, 'Zásilka', C.gold, size - 0.5)),
     ];
   }
   /** Jmenovky jedou s figurkami: hráč na tahu vždy, ostatní jen když je kam. */
   private names(c: CanvasRenderingContext2D, s: GameState) {
-    const k = this.cam.k;
-    if (s.phase === 'over' || k < 0.4) return;
+    const k = this.k;
+    if (s.phase === 'over' || k < 0.35) return;
     const taken: Box[] = [...this.anchorBoxes], order = s.players.map(p => p.id).sort((a, b) => +(b === s.current) - +(a === s.current));
-    const at = (i: number, z: number): Pt => { const [x, y] = iso(this.drones[i].x, this.drones[i].y, z + this.drones[i].z); return [x * k + this.cam.x, y * k + this.cam.y]; };
+    const at = (i: number, z: number): Pt => { const d = this.drones[i]; return this.at(d.x, d.y, d.h + d.z + z); };
     const clash = (b: Box) => taken.some(t => b.x < t.x + t.w && t.x < b.x + b.w && b.y < t.y + t.h && t.y < b.y + b.h);
-    for (const i of order) { const [x, y] = at(i, 0.5), r = (i === s.current ? 30 : 22) * k; taken.push({ x: x - r, y: y - r * 0.8, w: r * 2, h: r * 1.6 }); }
+    for (const i of order) { const [x, y] = at(i, 0.8), r = (i === s.current ? 26 : 20) * k; taken.push({ x: x - r, y: y - r, w: r * 2, h: r * 2 }); }
     for (const i of order) {
-      const on = i === s.current, sp = this.labels.name(s.players[i].name, PLAYER_COLORS[i], on), [tx, ty] = at(i, on ? 1.22 : 0.95), [bx, by] = at(i, 0);
-      const spots: Pt[] = on ? [[tx, ty - sp.h / 2]] : [[tx, ty - sp.h / 2], [bx, by + 24 * k + sp.h / 2], [bx + 34 * k + sp.w / 2, by - 10 * k], [bx - 34 * k - sp.w / 2, by - 10 * k], [tx, ty - sp.h * 1.8]];
+      const on = i === s.current, sp = this.labels.name(s.players[i].name, PLAYER_COLORS[i], on), [tx, ty] = this.at(...this.tip(i)), [bx, by] = at(i, 0);
+      const spots: Pt[] = on ? [[tx, ty - sp.h / 2]] : [[tx, ty - sp.h / 2], [bx, by + 18 * k + sp.h / 2], [bx + 28 * k + sp.w / 2, by - 10 * k], [bx - 28 * k - sp.w / 2, by - 10 * k], [tx, ty - sp.h * 1.8]];
       for (const [x, y] of spots) {
         const b = { x: Math.round(x - sp.w / 2), y: Math.round(y - sp.h / 2), w: sp.w, h: sp.h };
         if (on ? this.anchorBoxes.some(t => b.x < t.x + t.w && t.x < b.x + b.w && b.y < t.y + t.h && t.y < b.y + b.h) : clash(b)) continue;
@@ -818,42 +855,19 @@ export class Board {
       }
     }
   }
-
-  private overseer(c: CanvasRenderingContext2D, e: { x: number; y: number }, t: number) {
-    const [x, y] = iso(e.x, e.y, 0.75 + (this.reduced ? 0 : Math.sin(t * 1.1) * 0.04));
-    ellipse(c, e.x, e.y, PAD_Z, 0.3, 'rgba(0,0,0,.7)');
-    c.globalCompositeOperation = 'lighter'; drawGlow(c, C.danger, x, y, 70, 0.4); c.globalCompositeOperation = 'source-over';
-    poly(c, [[x, y - 34], [x + 13, y], [x, y + 22], [x - 13, y]], '#05070a', rgba(C.danger, 0.7), 1.4);
-    poly(c, [[x, y - 34], [x + 13, y], [x, y + 22]], '#0d1216');
-    c.fillStyle = C.danger; c.beginPath(); c.arc(x, y - 3, 3.4, 0, 7); c.fill();
-    c.globalCompositeOperation = 'lighter'; drawGlow(c, C.danger, x, y - 3, 16, 0.9); c.globalCompositeOperation = 'source-over';
-  }
-
+  /** Plovoucí hlášky nad místem děje. */
   private floating(c: CanvasRenderingContext2D) {
-    c.textAlign = 'center'; c.textBaseline = 'middle';
-    const k = Math.max(0.9, Math.min(2, 1 / this.cam.k));
-    c.font = `600 ${13 * k}px "IBM Plex Mono", monospace`;
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
     for (const f of this.floats) {
-      const a = f.t < 0.15 ? f.t / 0.15 : Math.max(0, 1 - (f.t - 1) / 0.7);
-      const y = f.y - 18 - f.t * 24;
-      c.globalAlpha = Math.min(1, a);
-      const w = c.measureText(f.text).width + 14 * k;
-      c.fillStyle = 'rgba(1,6,9,.86)'; c.fillRect(f.x - w / 2, y - 10 * k, w, 20 * k);
-      c.fillStyle = f.color; c.fillRect(f.x - w / 2, y - 10 * k, 2, 20 * k);
-      c.fillText(f.text, f.x + 1, y + 0.5);
+      const [x, y0] = this.at(f.p.x, f.p.z, f.p.y), big = /^\+\d{3,}$/.test(f.text), pop = f.t < 0.18 ? 0.5 + (f.t / 0.18) * 0.65 : f.t < 0.3 ? 1.15 - ((f.t - 0.18) / 0.12) * 0.15 : 1;
+      c.globalAlpha = Math.max(0, Math.min(1, f.t < 0.1 ? f.t / 0.1 : 1 - (f.t - 1.1) / 0.6));
+      c.save();
+      c.translate(x, y0 - 14 - f.t * 26 - f.row * 24); c.scale(pop, pop);
+      c.font = big ? '800 64px "Big Shoulders Stencil Display", sans-serif' : '600 16px "IBM Plex Mono", monospace';
+      c.strokeStyle = 'rgba(2,8,12,.92)'; c.lineWidth = big ? 10 : 6; c.strokeText(f.text, 0, 0);
+      c.fillStyle = f.color; c.fillText(f.text, 0, 0);
+      c.restore();
     }
     c.globalAlpha = 1;
   }
-
-  /** Krátké rozpadnutí obrazu: posunuté pruhy, bez záblesků. */
-  private tear(c: CanvasRenderingContext2D) {
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    const q = Math.floor(this.glitch * 16);
-    for (let k = 0; k < 9; k++) {
-      const r = Math.abs(Math.sin(q * 31.7 + k * 12.3)), y = Math.floor(r * this.cv.height), h = 6 + Math.floor(Math.abs(Math.sin(q + k * 7.7)) * 34);
-      c.drawImage(this.cv, 0, y, this.cv.width, h, (Math.sin(q * 3 + k) * 26 * this.glitch) / 0.5, y, this.cv.width, h);
-    }
-    c.fillStyle = rgba(C.danger, 0.05); c.fillRect(0, 0, this.cv.width, this.cv.height);
-  }
 }
-

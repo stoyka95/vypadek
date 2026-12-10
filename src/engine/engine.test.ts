@@ -29,10 +29,10 @@ describe('mapa', () => {
     const d = distances(() => false);
     for (const n of MAP.nodes) expect(d[n.id], n.id).toBeLessThan(60);
   });
-  it('každá šachta ušetří 6 až 10 polí a obsahuje právě jedno rušení', () => {
+  it('každá šachta ušetří 5 až 10 polí a obsahuje právě jedno rušení', () => {
     for (const x of MAP.shafts) {
       const saved = distances(() => false)[x.junction] - distances(id => id === x.id)[x.junction];
-      expect(saved).toBeGreaterThanOrEqual(6);
+      expect(saved).toBeGreaterThanOrEqual(5);
       expect(saved).toBeLessThanOrEqual(10);
       expect(MAP.nodes.filter(n => n.shaft === x.id && n.type === 'interference')).toHaveLength(1);
     }
@@ -59,8 +59,33 @@ describe('tah', () => {
     expect(run1(at('H1-2', [2, 1], { modules: ['converter'] }), move()).players[0].energy).toBe(3 + RULES.power);
   });
   it('fragment přibude jen při zastavení na poli', () => {
-    expect(run1(at('A1-1', [1, 1]), move()).players[0].cargo).toEqual([1, 0, 0]);
-    expect(run1(at('A1-1', [2, 1]), move()).players[0].cargo).toEqual([0, 0, 0]);
+    expect(run1(at('A1-5', [1, 1]), move()).players[0].cargo).toEqual([1, 0, 0]);
+    expect(run1(at('A1-5', [2, 1]), move()).players[0].cargo).toEqual([0, 0, 0]);
+  });
+  it('potrubí vystřelí hráče o tři pole dál a tam pole normálně platí', () => {
+    const r = apply(at('H1-1', [1, 1]), move());
+    expect(r.state.players[0].node).toBe('H1-5');
+    expect(r.state.players[0].stats).toMatchObject({ tube: 1, walk: 4 });
+    expect(r.events.find(e => e.e === 'tube')).toMatchObject({ from: 'H1-2', to: 'H1-5' });
+    expect(r.state.phase).toBe('action');
+  });
+  it('trezor: za energii dá dvoje data, bez energie jen průzkum', () => {
+    const s = run1(at('A1-3', [1, 1], { energy: 9 }), move());
+    expect(s.phase).toBe('vault');
+    const open = run1(s, { t: 'vault', open: true }).players[0];
+    expect(open).toMatchObject({ energy: 10 - RULES.vault, cargo: [2, 0, 0] });
+    expect(open.finds).toHaveLength(2);
+    // Vybraný trezor je do konce směny prázdný.
+    expect(run1(at('A1-3', [1, 1], { energy: 9 }, { emptied: ['A1-4'] }), move()).phase).toBe('action');
+    expect(run1(s, { t: 'vault', open: false }).players[0]).toMatchObject({ energy: 10, cargo: [0, 0, 0] });
+    expect(run1(at('A1-3', [1, 1]), move())).toMatchObject({ phase: 'action' });
+  });
+  it('případ směny vyhraje první, kdo ho splní', () => {
+    const g = at('H1-3', [1, 1], { stats: { power: 2 } }, { mission: { id: 'm1a', winner: null } });
+    const s = run1(g, move());
+    expect(s.mission.winner).toBe(0);
+    expect(s.players[0].tally.contracts).toBeGreaterThanOrEqual(300);
+    expect(run1({ ...g, mission: { id: 'm1a', winner: 1 } }, move()).mission.winner).toBe(1);
   });
   it('servopohon přidá krok a bonus platí jen jeden tah', () => {
     const s = run1(at('H1-1', [1, 1], { modules: ['servo'], boost: 2 }), move());
@@ -69,15 +94,15 @@ describe('tah', () => {
     expect(stepsFor({ ...s.players[0], stalled: true }, 6)).toBe(0);
   });
   it('rušení: zaplatit, zůstat stát, nebo mít stínění', () => {
-    const s = run1(at('A1-5', [1, 3]), move());
+    const s = run1(at('A1-4', [1, 3]), move());
     expect(s.phase).toBe('interference');
     expect(run1(s, { t: 'resolveInterference', pay: true }).players[0]).toMatchObject({ energy: 0, stalled: false });
     const stuck = run1(s, { t: 'resolveInterference', pay: false });
     expect(stuck.players[0]).toMatchObject({ energy: 2, stalled: true });
-    expect(run1(at('A1-5', [1, 1], { modules: ['shield'] }), move()).phase).toBe('action');
+    expect(run1(at('A1-4', [1, 1], { modules: ['shield'] }), move()).phase).toBe('action');
     // Příští tah: energie ano, pohyb ne.
     const next = run1({ ...stuck, phase: 'assign', dice: [6, 6] }, move());
-    expect(next.players[0]).toMatchObject({ node: 'A1-6', energy: 5, stalled: false });
+    expect(next.players[0]).toMatchObject({ node: 'A1-5', energy: 5, stalled: false });
     expect(next.phase).toBe('action');
   });
   it('modul stojí energii a kupuje se jen v doku', () => {
@@ -134,12 +159,12 @@ describe('body a směny', () => {
     const s = run1(at('H1-2', [2, 1], { combo: 2, lastField: 'terminal' }), move());
     expect(s.players[0]).toMatchObject({ combo: 3, score: 30 });
     expect(run1(at('H1-2', [2, 1], { combo: 2, lastField: 'power' }), move()).players[0]).toMatchObject({ combo: 1, score: 0 });
-    expect(run1(at('H1-1', [1, 1], { combo: 3 }), move()).players[0].combo).toBe(0);
+    expect(run1(at('H1-7', [1, 1], { combo: 3 }), move()).players[0].combo).toBe(0);
   });
   it('chodba dá body za průzkum a opravené rušení za opravu', () => {
-    const from = NODES[MAP.nodes.find(n => n.next.length === 1 && NODES[n.next[0]].type === 'corridor' && n.route === 'main')!.id].id;
+    const from = NODES[MAP.nodes.find(n => n.next.length === 1 && NODES[n.next[0]].type === 'corridor' && n.route === 'main')!.id].id; // poslední pole chodby před spojkou
     expect(run1(at(from, [1, 1]), move()).players[0].tally.explore).toBe(RULES.explore);
-    const s = run1(run1(at('A1-5', [1, 3], { energy: 5 }), move()), { t: 'resolveInterference', pay: true });
+    const s = run1(run1(at('A1-4', [1, 3], { energy: 5 }), move()), { t: 'resolveInterference', pay: true });
     expect(s.players[0].tally.explore).toBe(RULES.repair);
   });
   it('kostky z balíčku: za 36 hodů padne každá dvojice právě jednou', () => {
