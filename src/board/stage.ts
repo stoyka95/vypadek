@@ -54,6 +54,8 @@ export class Stage {
   /** Vybral hráč kvalitu sám? Jinak se přizpůsobuje rychlosti počítače. */
   fixed = false;
   software = false;
+  /** Bez grafické karty: kolik milisekund mezi snímky počkat, aby 3D nezdržovalo zbytek hry. */
+  pause = 160;
   private composer!: EffectComposer;
   private bloom!: UnrealBloomPass;
   private fault!: ShaderPass;
@@ -126,6 +128,13 @@ export class Stage {
   }
   render(dt: number) {
     this.bloom.strength = 0.42 + this.glow * 0.35;
+    if (this.software) {
+      const gl = this.renderer.getContext(), t0 = performance.now();
+      this.renderer.render(this.scene, this.camera);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); // počká, až je snímek opravdu hotový
+      this.pause = Math.min(3000, Math.max(160, (performance.now() - t0) * 7));
+      return;
+    }
     if (this.quality === 'low') { this.renderer.render(this.scene, this.camera); return; }
     const u = this.fault.uniforms;
     this.fault.enabled = this.shift > 0.002 || this.tear > 0.01;

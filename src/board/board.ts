@@ -603,8 +603,8 @@ export class Board {
     this.step(dt, dt * this.speed, raw);
     if (this.stage) {
       this.stage.watch(real);
-      // Bez grafické karty se 3D kreslí jen občas, aby hra odpovídala svižně.
-      if (!this.stage.software || now - this.drawn > 160) { this.drawn = now; this.stage.render(raw); }
+      // Bez grafické karty se 3D kreslí jen občas, aby hra odpovídala svižně: čím déle snímek trvá, tím delší je pauza.
+      if (!this.stage.software || now - this.drawn > this.stage.pause) { this.drawn = now; this.stage.render(raw); }
     }
     this.draw(raw);
     this.anchorBoxes = [];

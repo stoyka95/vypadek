@@ -213,6 +213,8 @@ class Game {
       this.cheer(e, session.state);
       // Chyba v animaci nesmí zastavit partii: zapíše se a hraje se dál.
       try { await this.board?.play(e); } catch (x) { recorder.add({ k: 'error', t: recorder.now(), what: `animace ${e.e}: ${x}`, stack: (x as Error)?.stack }); }
+      // Na pomalém počítači může jediný dlouhý snímek spolknout celou animaci; kostky se ale musí vždycky zakutálet.
+      if (rolled && !this.skipping) await Promise.race([new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0)))), new Promise(r => setTimeout(r, 1500))]);
       this.alive = Date.now();
       if (token !== this.run) return;
       if (rolled || reveal[i] !== (reveal[i - 1] ?? before)) { this.tumbling = false; this.revealed = reveal[i]; this.emit(); }
