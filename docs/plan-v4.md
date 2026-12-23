@@ -64,8 +64,8 @@ Po každé fázi: `npm test`, typová kontrola, e2e, snímky v prohlížeči, co
 
 ## Závěrečná kontrola
 
-- [ ] Jednotkové testy, typy, sestavení, e2e
+- [x] Jednotkové testy (45), typy, sestavení, e2e (22)
 - [x] Simulace botů: cíle z tabulky nahoře (čísla v [balance.md](balance.md))
-- [ ] Celá partie v prohlížeči na počítači i na mobilu
+- [x] Celá partie v prohlížeči na počítači, mobilu i tabletu
 - [x] README, docs/design.md a docs/balance.md odpovídají hře
 - [ ] Push a zelená kontrola na GitHubu
