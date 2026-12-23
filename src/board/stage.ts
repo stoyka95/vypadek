@@ -5,6 +5,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
+import { shared } from './ground';
+
 export type Quality = 'high' | 'medium' | 'low';
 const ORDER: Quality[] = ['low', 'medium', 'high'];
 
@@ -60,7 +62,7 @@ export class Stage {
   private bloom!: UnrealBloomPass;
   private fault!: ShaderPass;
   private w = 1; private h = 1;
-  private slow = 0; private waited = 0; private frames = 0; private span = 0; private odd = false;
+  private slow = 0; private waited = 0; private frames = 0; private span = 0;
   shift = 0; tear = 0; glow = 0;
   readonly sky = new THREE.HemisphereLight('#8fd0ff', '#0a1c2a', 0.9);
 
@@ -108,11 +110,10 @@ export class Stage {
     this.quality = q;
     this.onQuality(q);
     const r = this.renderer;
-    r.shadowMap.enabled = this.key.castShadow = q !== 'low';
-    // Měkké okraje stínu stojí na slabší kartě polovinu výkonu; ostrý stín skoro nic.
-    r.shadowMap.type = q === 'high' ? THREE.PCFShadowMap : THREE.BasicShadowMap;
-    const size = q === 'high' ? 2048 : 1536, shadow = this.key.shadow;
-    if (shadow.mapSize.x !== size) { shadow.mapSize.set(size, size); shadow.map?.dispose(); shadow.map = null; }
+    // Živé stíny stojí na slabší kartě polovinu výkonu. Mimo vysokou kvalitu proto leží na podlaze stín spočítaný předem.
+    r.shadowMap.enabled = this.key.castShadow = q === 'high';
+    r.shadowMap.type = THREE.PCFShadowMap;
+    shared.uSunOn.value = q === 'high' || !this.sun ? 0 : 1;
     this.scene.traverse(o => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m && !Array.isArray(m)) m.needsUpdate = true; });
     this.composer?.dispose();
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: q === 'high' ? 4 : 2 });
@@ -125,6 +126,28 @@ export class Stage {
     this.fault.enabled = false;
     this.composer.addPass(this.fault);
     this.resize(this.w, this.h);
+  }
+  private sun: THREE.WebGLRenderTarget | null = null;
+  /** Vyfotí stanici z pohledu slunce. Slunce i stanice stojí, takže to stačí jednou a pak po změně některého pole. */
+  bakeSun(station: THREE.Object3D) {
+    if (this.software) return;
+    const N = 2048, SUN = 3, r = this.renderer;
+    if (!this.sun) {
+      this.sun = new THREE.WebGLRenderTarget(N, N, { depthTexture: new THREE.DepthTexture(N, N, THREE.UnsignedIntType) });
+      shared.uSun.value = this.sun.depthTexture;
+    }
+    const cam = new THREE.OrthographicCamera(-22, 22, 19, -19, 4, 60);
+    cam.position.copy(this.key.position); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
+    cam.layers.set(SUN);
+    station.traverse(o => { if ((o as THREE.Mesh).isMesh && o.castShadow) o.layers.enable(SUN); });
+    const plain = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), { background, overrideMaterial } = this.scene, was = r.getRenderTarget(), live = r.shadowMap.enabled;
+    this.scene.background = null; this.scene.overrideMaterial = plain; r.shadowMap.enabled = false;
+    shared.uSunOn.value = 0;
+    r.setRenderTarget(this.sun); r.clear(); r.render(this.scene, cam); r.setRenderTarget(was);
+    Object.assign(this.scene, { background, overrideMaterial }); r.shadowMap.enabled = live;
+    plain.dispose();
+    shared.uSunM.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    shared.uSunOn.value = this.quality === 'high' ? 0 : 1;
   }
   resize(w: number, h: number) {
     this.w = Math.max(1, w); this.h = Math.max(1, h);
@@ -148,10 +171,6 @@ export class Stage {
     const u = this.fault.uniforms;
     this.fault.enabled = this.shift > 0.002 || this.tear > 0.01;
     u.uShift.value = this.shift * 0.03; u.uTear.value = this.tear; u.uTime.value += dt;
-    // Na střední kvalitě stačí stíny obnovit každý druhý snímek.
-    const sm = this.renderer.shadowMap;
-    sm.autoUpdate = this.quality === 'high';
-    if (!sm.autoUpdate) sm.needsUpdate = this.odd = !this.odd;
     this.composer.render(dt);
   }
   /** Když počítač nestíhá, ubere z krásy, aby hra zůstala plynulá. */

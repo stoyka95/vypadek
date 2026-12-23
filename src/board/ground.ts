@@ -10,6 +10,8 @@ export const shared = {
   /** Kde z pohledu kamery stojí figurka na tahu; co ji zakrývá, zprůhlední. `w` je zapnuto. */
   uHero: { value: new THREE.Vector4(0, 0, -999, 0) },
   uTime: { value: 0 }, uPower: { value: 1 },
+  /** Předem spočítaný stín stanice: hloubka z pohledu slunce, převod do jejích souřadnic a síla (0 vypnuto). */
+  uSun: { value: null as THREE.Texture | null }, uSunM: { value: new THREE.Matrix4() }, uSunOn: { value: 0 },
   uWave: { value: Array.from({ length: WAVES }, () => new THREE.Vector4(0, 0, -99, 0)) },
   uWaveColor: { value: Array.from({ length: WAVES }, () => new THREE.Color()) },
 };
@@ -38,7 +40,8 @@ export function floorMaterial(color: string, base: string, lamp?: { value: numbe
       .replace('#include <project_vertex>', '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz; vUp=normalize(mat3(modelMatrix)*objectNormal).y;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vW; varying float vUp; uniform float uTime,uPower; uniform vec3 uTint; uniform float uLamp,uLook; uniform vec4 uWave[${WAVES}]; uniform vec3 uWaveColor[${WAVES}];
-      uniform sampler2D uGrime;
+      uniform sampler2D uGrime,uSun; uniform mat4 uSunM; uniform float uSunOn;
+      float sunTap(vec3 c,vec2 o){ return step(c.z-.0035,texture2D(uSun,c.xy+o).r); }
       float gWear,gWet;
       float hexD(vec2 p){ p=abs(p); return max(dot(p,vec2(.5,.8660254)),p.x); }
       float hexLine(vec2 u){ vec2 r=vec2(1.,1.7320508),h=r*.5; vec2 a=mod(u,r)-h,b=mod(u-h,r)-h; vec2 g=dot(a,a)<dot(b,b)?a:b; return 1.-smoothstep(.0,.05,.5-hexD(g)); }`)
@@ -48,6 +51,10 @@ export function floorMaterial(color: string, base: string, lamp?: { value: numbe
         gWear=smoothstep(.2,.8,fine); gWet=uLook==2.?smoothstep(.62,.7,big):uLook==3.?smoothstep(.74,.8,big):0.;
         diffuseColor.rgb*=mix(.72,1.18,big)*(uLook==1.?1.12:1.)*(1.-gWet*.55)+gWear*.10;
         roughnessFactor=clamp(roughnessFactor+(uLook==1.?.2:.06)*(1.-big)+gWear*.22-gWet*.34,.05,1.); }`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      if(uSunOn>.0&&vUp>.4){ vec3 c=(uSunM*vec4(vW,1.)).xyz*.5+.5; const float o=.0006;
+        float k=(sunTap(c,vec2(-o,-o))+sunTap(c,vec2(o,-o))+sunTap(c,vec2(-o,o))+sunTap(c,vec2(o,o)))*.25; k=mix(1.,.12+.88*k,uSunOn);
+        reflectedLight.directDiffuse*=k; reflectedLight.directSpecular*=k; reflectedLight.indirectDiffuse*=mix(1.,k,.6); reflectedLight.indirectSpecular*=mix(1.,k,.6); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       { float up=smoothstep(.4,.9,vUp), g=hexLine(vW.xz*1.25);
         vec3 e=uTint*(g*.13*(1.-gWet*.6)*(.55+.45*(1.-gWear))+.02)*uLamp;

@@ -119,8 +119,8 @@ export class Board {
       this.stage.scene.add(this.lamp);
       this.world = new World();
       const world = this.world;
-      this.stage.onQuality = q => world.thrifty(q !== 'high');
-      world.thrifty(this.stage.quality !== 'high');
+      this.stage.onQuality = q => { world.thrifty(q !== 'high'); this.lamp.visible = q === 'high'; };
+      this.stage.onQuality(this.stage.quality);
       this.stage.scene.add(this.world.root, this.fx.root, this.dice.root);
       this.dice.onHit = p => { this.fx.ring(V(p.x, p.y - 0.5, p.z), C.gold, 1.4, 0.4); this.fx.burst(V(p.x, p.y - 0.4, p.z), C.gold, 8, 1.6, { size: 0.14, life: 0.5 }); };
     } catch { this.stage?.destroy(); this.stage = null; this.world = null; } // bez WebGL se kreslí zjednodušený plán
@@ -728,7 +728,7 @@ export class Board {
     if (this.world) this.world.focus = this.targets.length ? new Set(this.targets.map(x => x.node)) : this.preview ? new Set(this.preview.ends) : this.reachable;
     this.dice.update(gdt);
     this.fx.update(gdt);
-    if (this.world) { this.world.power = lights; this.world.update(dt, t, calm); }
+    if (this.world) { this.world.power = lights; this.world.update(dt, t, calm); if (this.world.changed) { this.world.changed = false; this.stage?.bakeSun(this.world.root); } }
     if (this.stage) {
       const p = 0.25 + 0.75 * lights, siren = this.decay > 0.75 ? (calm ? 0.4 : 0.5 + 0.5 * Math.sin(t * 2.1)) * (this.decay - 0.75) * 4 : 0;
       this.stage.sky.color.set('#8fd0ff').lerp(ALARM, siren * 0.6); this.stage.sky.intensity = (0.9 + siren * 0.35) * (1 - 0.5 * this.hush);

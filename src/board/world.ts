@@ -48,6 +48,8 @@ export class World {
   private pads = new Map<string, Pad>();
   private models = new Map<string, Model>();
   private stale = true;
+  /** Některé pole vypadá jinak, předem spočítaný stín je třeba obnovit. */
+  changed = true;
   /** Pole, mezi kterými hráč právě vybírá; ostatní ztlumí. */
   focus: Set<string> | null = null;
   private signs = new THREE.Group();
@@ -249,7 +251,7 @@ export class World {
     const n = NODES[id], col = colorOf(n, type), look = type === 'junction' ? id : `${type}${col}`;
     if (!this.models.has(look)) this.models.set(look, this.model(n, type, col));
     this.pads.set(id, { type, look, flash: 0, glow: GLOW[type] });
-    this.stale = true;
+    this.stale = this.changed = true;
   }
   private model(n: MapNode, type: FieldType, col: string): Model {
     const [r, sides, yaw] = SIZE[type], g = new THREE.Group(), quiet = type === 'corridor', rim = neon(col, quiet ? 0.8 : type === 'interference' ? 1.5 : 1.35);
