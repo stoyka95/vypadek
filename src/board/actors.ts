@@ -21,11 +21,12 @@ function stripes(): THREE.CanvasTexture {
   tape.wrapS = tape.wrapT = THREE.RepeatWrapping; tape.repeat.set(3, 1.5); tape.colorSpace = THREE.SRGBColorSpace;
   return tape;
 }
+// Stanice je tmavá a kov v ní zrcadlí hlavně tmu, proto mají kovové vzhledy jen poloviční lesk a slabě svítí.
 const SKINS: Record<string, () => THREE.MeshPhysicalMaterialParameters> = {
-  copper: () => ({ color: '#d9824f', metalness: 0.95, roughness: 0.28, clearcoat: 0.4 }),
+  copper: () => ({ color: '#e07f45', metalness: 0.5, roughness: 0.3, clearcoat: 0.8, emissive: '#a34a18', emissiveIntensity: 0.22 }),
   hazard: () => ({ color: '#ffffff', map: stripes(), roughness: 0.45, clearcoat: 0.6 }),
   glass: () => ({ color: '#a9e8ff', roughness: 0.05, metalness: 0, clearcoat: 1, transparent: true, opacity: 0.42, emissive: '#2a6f8c', emissiveIntensity: 0.35 }),
-  gold: () => ({ color: '#ffcf5a', metalness: 1, roughness: 0.16, clearcoat: 1 }),
+  gold: () => ({ color: '#ffc53d', metalness: 0.55, roughness: 0.18, clearcoat: 1, emissive: '#c47a08', emissiveIntensity: 0.3 }),
   spirit: () => ({ color: '#0c1c24', roughness: 0.2, metalness: 0.3, clearcoat: 1, emissive: '#6dffb0', emissiveIntensity: 0.55, transparent: true, opacity: 0.72 }),
 };
 export class Robot {

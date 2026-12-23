@@ -1,3 +1,4 @@
+import { narrow } from '../board/narrow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Board } from '../board/board';
 import { PLAYER_COLORS } from '../board/theme';
@@ -51,7 +52,7 @@ export function App() {
   const [size, setSize] = useState({ w: 1280, h: 800 });
   const [consoleH, setConsoleH] = useState(0);
   const s = g.view;
-  const small = size.w < 820, side = size.w >= 1280 ? 312 : 252;
+  const small = narrow(size.w, size.h), side = size.w >= 1280 ? 312 : 252;
   /** Na záznam je u plánu místo jen na větší obrazovce, jinak se otevírá tlačítkem. */
   const roomy = size.w >= 1180 && size.h >= 780;
 
@@ -118,6 +119,7 @@ export function App() {
       {!s && <Setup onGuide={() => setDialog('guide')} onRules={() => setDialog('rules')} onSettings={() => setDialog('settings')} onFinds={() => setDialog('dossier')} />}
       {s && (
         <>
+          {size.h < 480 && size.w > size.h && <p className="turn-me" role="alert" data-testid="turn-me"><b>Otoč telefon na výšku</b><span>Takhle se plán stanice na obrazovku nevejde.</span></p>}
           <header className="topbar">
             <div className="brand"><span className="brand-name">VÝPADEK</span></div>
             <div className="tools" role="toolbar" aria-label="Ovládání hry">

@@ -1,3 +1,4 @@
+import { narrow } from './narrow';
 import * as THREE from 'three';
 import { fieldType } from '../engine/engine';
 import { MAP, NODES, SHAFT_AT, SHAFTS } from '../engine/map';
@@ -162,7 +163,7 @@ export class Board {
   /** Měřítko popisků. */
   private get k() { return (this.cam.k * this.unit0 * DIST) / this.dist / UNIT; }
   /** Malá obrazovka: celá stanice by nebyla čitelná, kamera proto sleduje figurku. */
-  private get small() { return this.w < 820 && !!this.state && !this.attract; }
+  private get small() { return narrow(this.w, this.h) && !!this.state && !this.attract; }
   /** Bod stanice na obrazovce. */
   private at(x: number, y: number, h: number): Pt { return this.lens.at(x, y, h); }
   /** Bod stanice na obrazovce, jako by kamera nebyla posunutá ani přiblížená. */

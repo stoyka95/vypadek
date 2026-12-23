@@ -23,10 +23,10 @@ export function Rail({ s }: { s: GameState }) {
     marks.push({ p: q, x });
   }
   return (
-    <div className="rail">
+    <div className={n ? 'rail loaded' : 'rail'}>
       <p className="goal" title="Data, která vezeš. Body za ně dostaneš až v Jádru."><span className="more">{you ? 'Vezeš' : `${p.name} veze`}</span>
         <span className="slots3">{KINDS.map((k, x) => <i key={k.name} className={p.cargo[x] ? 'on' : ''} style={{ ['--k' as string]: k.color }} title={`${k.plural}: ${p.cargo[x]}`}><Icon name={KIND_ICON[x]} />{p.cargo[x]}</i>)}</span>
-        <span>{n ? <>v Jádru <b>{points(haulValue(s, p.cargo))}</b></> : <span className="more">žádná data</span>}</span></p>
+        <span>{n ? <><span className="more">v Jádru </span><b>{points(haulValue(s, p.cargo))}</b></> : <span className="more">žádná data</span>}</span></p>
       <div className="track" role="img" aria-label={`Cesta k Jádru. ${s.players.map(q => `${q.name}: ${q.node === MAP.core ? 'v Jádru' : `do Jádra ${fields(toCore[q.node])}`}`).join(', ')}.`}>
         <div className="cap"><div className="line">{here(MAP.start).map(q => <Mark key={q.id} s={s} q={q} />)}</div><span>Start</span></div>
         <div className="road">
@@ -35,7 +35,7 @@ export function Rail({ s }: { s: GameState }) {
         </div>
         <div className="cap core"><div className="line">{here(MAP.core).map(q => <Mark key={q.id} s={s} q={q} />)}</div><span>Jádro</span></div>
       </div>
-      <p className="left">{d ? <>Do Jádra <b>{fields(d)}</b></> : <b>{you ? 'Jsi v Jádru' : 'V Jádru'}</b>}</p>
+      <p className="left">{d ? <><span className="near">Do Jádra </span><b>{fields(d)}</b></> : <b>{you ? 'Jsi v Jádru' : 'V Jádru'}</b>}</p>
     </div>
   );
 }

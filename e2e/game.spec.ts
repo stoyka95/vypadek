@@ -108,7 +108,9 @@ test('kostky se zakutálí jednou za hod a jinak leží', async ({ page }) => {
     await ready(page);
     const f = await phase(page);
     if (f === 'branch') branched = true;
-    if (f === 'assign' && await id(page, 'overclock').isEnabled().catch(() => false)) { await id(page, 'overclock').click(); clocked = true; await ready(page); }
+    // Kdo kvůli rušení stojí, tlačítko nemá.
+    const boost = id(page, 'overclock');
+    if (f === 'assign' && await boost.isVisible() && await boost.isEnabled()) { await boost.click(); clocked = true; await ready(page); }
     if (f === 'roll') rolls++;
     if (f === 'roll') await id(page, 'roll').click(); else await decide(page, 'archive');
     await ready(page);
@@ -243,7 +245,7 @@ test('pravidla a nastavení jdou otevřít a zavřít', async ({ page }) => {
   await expect(page.locator('html')).toHaveClass(/reduced/);
 });
 
-for (const [name, width, height] of [['mobil', 375, 812], ['tablet', 768, 1024], ['notebook', 1280, 640], ['full hd', 1920, 1080]] as const) {
+for (const [name, width, height] of [['mobil', 375, 812], ['tablet', 768, 1024], ['velký tablet', 820, 1180], ['notebook', 1280, 640], ['full hd', 1920, 1080]] as const) {
   test(`rozložení se vejde: ${name}`, async ({ page }, info) => {
     test.setTimeout(300_000); // k terminálu se dojde až po pár kolech a bez grafické karty to trvá
     await page.setViewportSize({ width, height });
@@ -289,4 +291,19 @@ test('funguje offline jako PWA', async ({ page, context }) => {
   await expect(page.getByRole('heading', { name: 'Výpadek' })).toBeVisible();
   await id(page, 'start').click();
   await expect(id(page, 'roll')).toBeVisible();
+});
+test('telefon na šířku požádá o otočení', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await start(page, 11);
+  await expect(id(page, 'turn-me')).toHaveCount(0);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(id(page, 'turn-me')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(id(page, 'turn-me')).toHaveCount(0);
+});
+test('denní výzva se spustí a běží šest kol ve směně', async ({ page }) => {
+  await page.goto('/');
+  await id(page, 'daily').click();
+  await expect(id(page, 'console')).toBeVisible();
+  await expect(page.getByText('z 18')).toBeVisible();
 });
