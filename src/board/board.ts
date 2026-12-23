@@ -667,7 +667,7 @@ export class Board {
     const q = calm ? 0 : this.shock * 7, sx = Math.sin(this.amb * 61) * q, sy = Math.cos(this.amb * 53) * q, fly = ease(this.intro);
     const yaw = this.attract ? (calm ? 0 : Math.sin(t * 0.06) * 0.45) : -fly * 0.7;
     const w = this.walk, flat = PITCH - fly * 0.3 - (this.attract ? 0.12 : 0);
-    this.aim(yaw + this.walkYaw * w, flat + (0.56 - flat) * w, DIST * (1 - fly * 0.25) * (1 - w) + 27 * w, { x: this.cam.x + sx, y: this.cam.y + sy, k: this.cam.k }, this.spotV.copy(this.walker).multiplyScalar(w));
+    this.aim(yaw + this.walkYaw * w, flat + (0.56 - flat) * w, DIST * (1 - fly * 0.25) * (1 - w) + 27 * w, { x: this.cam.x + sx, y: this.cam.y + sy, k: this.cam.k }, this.spotV.copy(this.walker).multiplyScalar(w * 0.85));
     if (fly > 0) this.still = false;
     if (me && !this.attract) { this.heroV.set(me.x, me.h + me.z + 0.8, me.y).applyMatrix4(this.lens.camera.matrixWorldInverse); shared.uHero.value.set(this.heroV.x, this.heroV.y, this.heroV.z, 1); } else shared.uHero.value.w = 0;
   }

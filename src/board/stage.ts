@@ -60,7 +60,7 @@ export class Stage {
   private bloom!: UnrealBloomPass;
   private fault!: ShaderPass;
   private w = 1; private h = 1;
-  private slow = 0; private waited = 0;
+  private slow = 0; private waited = 0; private odd = false;
   shift = 0; tear = 0; glow = 0;
 
   constructor(before: HTMLElement, private camera: THREE.PerspectiveCamera) {
@@ -103,7 +103,9 @@ export class Stage {
   setQuality(q: Quality) {
     this.quality = q;
     const r = this.renderer;
-    r.shadowMap.enabled = this.key.castShadow = q === 'high';
+    r.shadowMap.enabled = this.key.castShadow = q !== 'low';
+    const size = q === 'high' ? 2048 : 1024, shadow = this.key.shadow;
+    if (shadow.mapSize.x !== size) { shadow.mapSize.set(size, size); shadow.map?.dispose(); shadow.map = null; }
     this.scene.traverse(o => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m && !Array.isArray(m)) m.needsUpdate = true; });
     this.composer?.dispose();
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: q === 'high' ? 4 : 2 });
@@ -139,6 +141,10 @@ export class Stage {
     const u = this.fault.uniforms;
     this.fault.enabled = this.shift > 0.002 || this.tear > 0.01;
     u.uShift.value = this.shift * 0.03; u.uTear.value = this.tear; u.uTime.value += dt;
+    // Na střední kvalitě stačí stíny obnovit každý druhý snímek.
+    const sm = this.renderer.shadowMap;
+    sm.autoUpdate = this.quality === 'high';
+    if (!sm.autoUpdate) sm.needsUpdate = this.odd = !this.odd;
     this.composer.render(dt);
   }
   /** Když počítač nestíhá, ubere z krásy, aby hra zůstala plynulá. */

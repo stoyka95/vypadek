@@ -102,6 +102,12 @@ function Play({ s, board, advice }: { s: GameState; board: Board | null; advice:
   };
   // Náhled cesty na plánu zmizí, jakmile volba pohybu skončí.
   useEffect(() => { if (!live && board) board.preview = null; }, [board, live]);
+  // Při volbě kostky svítí pole, na kterých jde skončit s jednou nebo s druhou.
+  useEffect(() => {
+    if (!board) return;
+    board.reachable = live && s.phase === 'assign' && dice ? new Set([0, 1].flatMap(m => reach(s, dice[m], energyFromDie(dice[1 - m])).ends)) : null;
+    return () => { board.reachable = null; };
+  }, [board, live, s, dice]);
   const slotAt = (e: React.PointerEvent) => (document.elementsFromPoint(e.clientX, e.clientY).find(x => (x as HTMLElement).dataset?.slot) as HTMLElement | undefined)?.dataset.slot ?? null;
   const dieProps = (i: 0 | 1) => live ? {
     onPointerDown: (e: React.PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); setDrag({ die: i, x: 0, y: 0, x0: e.clientX, y0: e.clientY, over: null }); show(i); },

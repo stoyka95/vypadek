@@ -49,10 +49,34 @@ export function bake(root: THREE.Object3D, moving: Iterable<THREE.Object3D> = []
 }
 
 const LIMIT = 64;
+/** Klidový pohyb předmětů počítá grafická karta. Posílat jí v každém snímku nové polohy ji brzdí na půlku. */
+export const motion = { uIdle: { value: 0 }, uSpin: { value: 0 }, uSwing: { value: 1 }, uPower: { value: 1 } };
+const MOVE = `
+  attribute vec4 aMove; uniform float uIdle,uSpin,uSwing;
+  mat3 turn(){
+    if(aMove.x>1.5){ float a=sin(uIdle*.9+aMove.y)*.5*uSwing,c=cos(a),s=sin(a); return mat3(c,0.,-s, 0.,1.,0., s,0.,c); }
+    if(aMove.x>.5){ float c=cos(uSpin),s=sin(uSpin); return mat3(c,s,0., -s,c,0., 0.,0.,1.); }
+    return mat3(1.);
+  }
+  vec3 rise(float size){ return aMove.x>1.5 ? vec3(0.,cos(aMove.w),-sin(aMove.w))*sin(uIdle*1.4+aMove.z)*.08*uSwing/size : vec3(0.); }`;
+const moved = (v: string) => v
+  .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal=turn()*objectNormal;')
+  .replace('#include <begin_vertex>', `#include <begin_vertex>
+    #ifdef USE_INSTANCING
+      transformed=turn()*transformed+rise(length(instanceMatrix[0].xyz));
+    #endif`);
+let shadow: THREE.MeshDepthMaterial | null = null;
+/** Stín se hýbe s předmětem. */
+const depth = () => {
+  if (shadow) return shadow;
+  shadow = new THREE.MeshDepthMaterial();
+  shadow.onBeforeCompile = s => { Object.assign(s.uniforms, motion); s.vertexShader = moved(s.vertexShader.replace('#include <common>', `#include <common>${MOVE}`)); };
+  return shadow;
+};
 /** Stejná pole vykreslená najednou. Každý kus má svoje místo, pohyb předmětu a jas. */
 export class Crowd {
   readonly root = new THREE.Group();
-  private parts: { mesh: THREE.InstancedMesh; glow: THREE.InstancedBufferAttribute; top: boolean; rim: boolean }[] = [];
+  private parts: { mesh: THREE.InstancedMesh; glow: THREE.InstancedBufferAttribute; move: THREE.InstancedBufferAttribute; top: boolean; rim: boolean }[] = [];
   /** `base` je podstavec, `top` předmět nad ním; `rim` je obruba, která umí blýsknout. */
   constructor(base: THREE.Object3D, top: THREE.Object3D | null, rim: THREE.Material) {
     rim.userData.live = true;
@@ -62,28 +86,41 @@ export class Crowd {
       for (const m of [...o.children] as THREE.Mesh[]) {
         if (!m.isMesh) continue;
         const glow = new THREE.InstancedBufferAttribute(new Float32Array(LIMIT).fill(1), 1), mat = m.material as THREE.Material;
-        m.geometry.setAttribute('aGlow', glow);
+        const move = new THREE.InstancedBufferAttribute(new Float32Array(LIMIT * 4), 4);
+        m.geometry.setAttribute('aGlow', glow); m.geometry.setAttribute('aMove', move);
         const mesh = new THREE.InstancedMesh(m.geometry, glowing(mat), LIMIT);
+        if (isTop) mesh.customDepthMaterial = depth();
         mesh.castShadow = m.castShadow; mesh.receiveShadow = m.receiveShadow; mesh.renderOrder = m.renderOrder; mesh.frustumCulled = false; mesh.count = 0;
-        this.parts.push({ mesh, glow, top: isTop, rim: mat === rim });
+        this.parts.push({ mesh, glow, move, top: isTop, rim: mat === rim });
         this.root.add(mesh);
       }
     };
     take(base, false);
     if (top) take(top, true);
   }
+  /** Poslední odeslaný stav; dokud se nic nezmění, na grafickou kartu se nic neposílá. */
+  private sent = '';
   size(n: number) { for (const p of this.parts) p.mesh.count = n; }
+  /** Klidový pohyb kusu: druh (1 točí se, 2 kývá se), dvě fáze a náklon předmětu. */
+  sway(i: number, kind: number, a: number, b: number, tilt: number) {
+    for (const p of this.parts) if (p.top) { p.move.setXYZW(i, kind, a, b, tilt); p.move.needsUpdate = true; }
+  }
   put(i: number, base: THREE.Matrix4, top: THREE.Matrix4, glow: number, flash: number) {
     for (const p of this.parts) { p.mesh.setMatrixAt(i, p.top ? top : base); p.glow.array[i] = p.rim ? glow * (1 + flash * 2.5) : glow; }
   }
-  done() { for (const p of this.parts) { p.mesh.instanceMatrix.needsUpdate = true; p.glow.needsUpdate = true; } }
+  done(state: string) {
+    if (state === this.sent) return;
+    this.sent = state;
+    for (const p of this.parts) { p.mesh.instanceMatrix.needsUpdate = true; p.glow.needsUpdate = true; }
+  }
 }
 /** Přidá materiálu jas podle kusu. Stíny a blob pod polem se nemění. */
 function glowing(m: THREE.Material): THREE.Material {
   if (m instanceof THREE.ShaderMaterial || m.userData.even) return m;
   m.onBeforeCompile = s => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow=aGlow;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow;').replace('#include <opaque_fragment>', 'outgoingLight*=vGlow;\n#include <opaque_fragment>');
+    Object.assign(s.uniforms, motion);
+    s.vertexShader = moved(s.vertexShader).replace('#include <common>', `#include <common>${MOVE}\nattribute float aGlow; varying float vGlow;`).replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow=aGlow;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow; uniform float uPower;').replace('#include <opaque_fragment>', 'outgoingLight*=vGlow*(.35+.65*uPower);\n#include <opaque_fragment>');
   };
   m.customProgramCacheKey = () => 'glow';
   return m;

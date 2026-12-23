@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { KINDS, kindOfZone } from '../engine/content';
 import { MAP, NODES } from '../engine/map';
 import type { FieldType, MapNode } from '../engine/types';
-import { bake, Crowd } from './bake';
+import { bake, Crowd, motion } from './bake';
 import { decorate, drawSigns, type Moving } from './decor';
 import { abyss, floorMaterial, flow, ribbon, seeThrough, shared, WAVES, type Wave } from './ground';
 import { at, HALLS, LANDINGS, RAMPS, TRAY_AT, TURN, type Slab } from './plan';
@@ -19,7 +19,7 @@ const DIM = 0.42;
 const routeColor = (n: MapNode) => (n.route === 'archive' ? KINDS[kindOfZone(n.zone)].color : n.route === 'shaft' ? C.gold : C.phosphor);
 
 type Motion = 'sway' | 'swing' | 'still';
-interface Pad { type: FieldType; look: string; flash: number; glow: number; angle: number }
+interface Pad { type: FieldType; look: string; flash: number; glow: number }
 /** Vzor pole: jednou postavený tvar, který se pak kreslí na všech polích toho druhu. */
 interface Model { crowd: Crowd; kind: Motion; y: number; tilt: number; scale: number }
 /** Klidový jas polí. Nejvíc svítí to, kvůli čemu se hraje: data, trezory a Jádro. */
@@ -243,7 +243,7 @@ export class World {
     if (old?.type === type) return;
     const n = NODES[id], col = colorOf(n, type), look = type === 'junction' ? id : `${type}${col}`;
     if (!this.models.has(look)) this.models.set(look, this.model(n, type, col));
-    this.pads.set(id, { type, look, flash: 0, glow: GLOW[type], angle: 0 });
+    this.pads.set(id, { type, look, flash: 0, glow: GLOW[type] });
     this.stale = true;
   }
   private model(n: MapNode, type: FieldType, col: string): Model {
@@ -354,24 +354,29 @@ export class World {
   private place(dt: number, t: number, calm: boolean) {
     if (this.stale) {
       this.stale = false;
-      for (const [look, m] of this.models) m.crowd.size([...this.pads.values()].filter(p => p.look === look).length);
+      for (const [look, m] of this.models) {
+        const ids = [...this.pads].filter(([, p]) => p.look === look).map(([id]) => id);
+        m.crowd.size(ids.length);
+        ids.forEach((id, i) => m.crowd.sway(i, m.kind === 'sway' ? 1 : m.kind === 'swing' ? 2 : 0, NODES[id].x, NODES[id].y, m.tilt));
+      }
     }
-    const next = new Map<string, number>(), k = 1 - Math.exp(-dt * 6);
+    motion.uIdle.value = t; motion.uSwing.value = calm ? 0 : 1; motion.uPower.value = this.power;
+    motion.uSpin.value += dt * 0.3 * (calm ? 0.2 : 1);
+    const next = new Map<string, number>(), signs = new Map<string, string>(), k = 1 - Math.exp(-dt * 6);
     for (const [id, p] of this.pads) {
       const m = this.models.get(p.look)!, n = NODES[id], i = next.get(p.look) ?? 0;
       next.set(p.look, i + 1);
       p.flash = Math.max(0, p.flash - dt * 1.4);
       const want = this.focus ? (this.focus.has(id) ? 1.25 : GLOW[p.type] * 0.5) : GLOW[p.type];
-      p.glow += (want - p.glow) * k;
-      if (m.kind === 'sway') p.angle += dt * 0.3 * (calm ? 0.2 : 1);
-      const swing = m.kind === 'swing' && !calm;
+      p.glow = Math.abs(want - p.glow) < 0.01 ? want : p.glow + (want - p.glow) * k;
       BASE.makeTranslation(n.x, n.h, n.y);
-      SPOT.position.set(0, m.y + (swing ? Math.sin(t * 1.4 + n.y) * 0.08 : 0) + (calm ? 0 : p.flash * 0.25), 0);
-      SPOT.rotation.set(m.tilt, swing ? Math.sin(t * 0.9 + n.x) * 0.5 : 0, p.angle);
+      SPOT.position.set(0, m.y + (calm ? 0 : p.flash * 0.25), 0);
+      SPOT.rotation.set(m.tilt, 0, 0);
       SPOT.scale.setScalar(m.scale * (1 + p.flash * 0.25));
       SPOT.updateMatrix();
-      m.crowd.put(i, BASE, ICON.multiplyMatrices(BASE, SPOT.matrix), p.glow * (0.35 + 0.65 * this.power), p.flash);
+      m.crowd.put(i, BASE, ICON.multiplyMatrices(BASE, SPOT.matrix), p.glow, p.flash);
+      signs.set(p.look, `${signs.get(p.look) ?? ''}${id},${p.glow.toFixed(3)},${p.flash.toFixed(2)};`);
     }
-    for (const m of this.models.values()) m.crowd.done();
+    for (const [look, m] of this.models) m.crowd.done(signs.get(look) ?? '');
   }
 }

@@ -38,7 +38,7 @@ Po každé fázi: `npm test`, typová kontrola, e2e, snímky v prohlížeči, co
 - [x] 2.1 Sloučit nehybné části a opakované předměty
 - [x] 2.2 Měkké stíny pod předměty a v rozích i při střední kvalitě
 - [x] 2.3 Pořadí jasu: figurka na tahu, dostupná pole, data; ostatní tlumeně
-- [ ] 2.4 Kamera: střed záběru bez prázdné tmy, zeď před figurkou zprůhlední
+- [x] 2.4 Kamera: střed záběru bez prázdné tmy, zeď před figurkou zprůhlední
 - [x] 2.5 Povrchy podle sektoru: spáry, škrábance, mokrá podlaha
 - [x] 2.6 Kostky jen ve 3D, v panelu zůstanou malé číslice
 
