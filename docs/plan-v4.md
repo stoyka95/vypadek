@@ -44,13 +44,13 @@ Po každé fázi: `npm test`, typová kontrola, e2e, snímky v prohlížeči, co
 
 ## Fáze 3: skutečné volby
 
-- [ ] 3.1 Trezor: vzít jeden kus levně, nebo dva s rizikem poplachu
-- [ ] 3.2 Rušení: zaplatit, stát, nebo projít a ztratit kus dat
-- [ ] 3.3 Duel se sázkou: kolik dat riskuješ, tolik můžeš získat
-- [ ] 3.4 Případ směny na tři kroky, body za každý
-- [ ] 3.5 Výměna zakázky; „Potrubí“ a „Rušení“ stačí jednou
-- [ ] 3.6 Vyrovnané odpovědi na terminálech; všechny příběhy se objevují
-- [ ] 3.7 Boti a rádce nové volby umí; nové měření v docs/balance.md
+- [x] 3.1 Trezor: vzít jeden kus levně, nebo dva s rizikem poplachu
+- [x] 3.2 Rušení: zaplatit, stát, nebo projít a ztratit kus dat
+- [x] 3.3 Duel se sázkou: kolik dat riskuješ, tolik můžeš získat
+- [x] 3.4 Případ směny na tři kroky, body za každý
+- [x] 3.5 Výměna zakázky; „Potrubí“ a „Rušení“ stačí jednou
+- [x] 3.6 Vyrovnané odpovědi na terminálech; všechny příběhy se objevují
+- [x] 3.7 Boti a rádce nové volby umí; nové měření v docs/balance.md
 
 ## Fáze 4: zážitek
 

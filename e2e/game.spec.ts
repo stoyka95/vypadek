@@ -38,11 +38,11 @@ async function decide(page: Page, prefer: 'shaft' | 'archive' | 'main'): Promise
     return true;
   };
   switch (await phase(page)) {
-    case 'duel': await id(page, 'duel-go').click(); break;
+    case 'duel': await id(page, 'duel-0').click(); break;
     case 'roll': for (const c of ['charge', 'magnet', 'backup']) if (await tryClick(`card-${c}`)) return true; await id(page, 'roll').click(); break;
     case 'assign': if (!(await tryClick('assign-1'))) await id(page, 'assign-0').click(); break;
     case 'branch': if (!(await tryClick(`branch-${prefer}`))) await id(page, 'branch-main').click(); break;
-    case 'vault': await id(page, 'vault-open').click(); break;
+    case 'vault': await id(page, 'vault-1').click(); break;
     case 'interference': await id(page, 'pay').click(); break;
     case 'terminal': if (!(await tryClick('option-A'))) await id(page, 'option-B').click(); break;
     case 'action': if (!(await tryClick('module-servo'))) await id(page, 'end-turn').click(); break;

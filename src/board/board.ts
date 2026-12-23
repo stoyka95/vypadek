@@ -416,11 +416,18 @@ export class Board {
       }
       case 'vault': {
         if (ev.result === 'poor') { say('trezor: málo energie', C.danger); await this.sleep(350); }
-        if (ev.result !== 'opened') break;
+        if (ev.result !== 'opened' && ev.result !== 'alarm') break;
         const kc = KINDS[kindOfZone(NODES[ev.node].zone)].color;
         this.focusOn(this.node(ev.node, 1), 1.35, 1.6);
         sfx.hack();
         for (let k = 0; k < 3; k++) { fx.ring(this.node(ev.node), C.gold, 1.6 + k * 0.8, 0.6, k * 0.2); await this.sleep(200); }
+        if (ev.result === 'alarm') {
+          sfx.alarm(); say('poplach!', C.danger); this.shock = 1; this.kick(0.7);
+          this.world?.setPad(ev.node, 'corridor'); this.world?.ripple(NODES[ev.node].x, NODES[ev.node].y, C.danger, 1.6);
+          for (let k = 0; k < 4; k++) fx.ring(this.node(ev.node), C.danger, 2 + k, 0.8, k * 0.12);
+          await this.sleep(700);
+          break;
+        }
         sfx.unlock();
         fx.pillar(this.node(ev.node), '#ffffff', 1.2, 9, 0.8); fx.confetti(this.node(ev.node, 0.8), 70); this.world?.setPad(ev.node, 'corridor');
         this.world?.ripple(NODES[ev.node].x, NODES[ev.node].y, kc, 1); this.kick(0.4);
@@ -475,6 +482,12 @@ export class Board {
         for (let k = 0; k < 3; k++) fx.bolt(pos(0.1).add(V(Math.cos(k * 2.1) * 1.4, 0.2, Math.sin(k * 2.1) * 1.4)), () => pos(0.8), C.danger, 0.5);
         await this.sleep(450);
         break;
+      case 'dataLost':
+        ev.cargo.forEach((n, j) => { for (let k = 0; k < n; k++) { fx.fly(pos(1), pos(0).add(V(1.6, -3, 1.6)), KINDS[j].color, 0.8, 0, undefined, 2); if (drone) drone.cargo[j]--; } });
+        say('data pryč', C.danger); sfx.drop();
+        await this.sleep(400);
+        break;
+      case 'cardGift': if (ev.card) { say('+ karta', C.gold); fx.swirl(() => pos(0), C.gold, 0.6); sfx.fragment(); await this.sleep(350); } break;
       case 'stall': say('příští tah stojí', C.danger); await this.sleep(300); break;
       case 'boost': say(`pohyb ${ev.delta > 0 ? '+' : '−'}${Math.abs(ev.delta)}`, ev.delta > 0 ? C.azure : C.danger); await this.sleep(300); break;
       case 'terminalOpened': fx.ring(pos(0), '#5bbcff', 2.2, 0.7); sfx.terminal(); await this.sleep(250); break;

@@ -1,8 +1,9 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { PLAYER_COLORS } from '../board/theme';
-import { CONTRACT, KINDS, MISSION } from '../engine/content';
+import { CONTRACT, KINDS, MISSION, MISSION_POINTS } from '../engine/content';
 import { FIND, FINDS, KIND_STORY, type Find } from '../engine/finds';
-import { RULES } from '../engine/engine';
+import { missionStep, RULES } from '../engine/engine';
+import { SwapContract } from './Score';
 import type { GameState } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { profile } from '../game/profile';
@@ -93,7 +94,7 @@ export function CaseCard({ s }: { s: GameState }) {
       <small>Případ směny {s.shift}</small>
       <b>{m.title}</b>
       <span>{m.story}</span>
-      <em><Icon name="goal" />{m.text}<strong>+{m.points}</strong></em>
+      <em><Icon name="goal" />{m.steps[0].text}<strong>+{missionStep(s)?.points}</strong></em>
     </button>
   );
 }
@@ -115,14 +116,16 @@ export function Dossier({ s, tab: first = 'case', onClose }: { s: GameState | nu
   );
 }
 function Case({ s }: { s: GameState }) {
-  const m = MISSION[s.mission.id], p = focus(s), w = s.mission.winner;
+  const m = MISSION[s.mission.id], p = focus(s), won = s.mission.winners;
   return (
     <>
       <section className="file">
-        <header><h3>{m.title}</h3><b>+{m.points}</b></header>
+        <header><h3>{m.title}</h3></header>
         <p>{m.story}</p>
-        <p className="task-line"><Icon name="goal" />{m.text}</p>
-        {w !== null && <p className="done" style={{ ['--pc' as string]: PLAYER_COLORS[w] }}><b>Vyřešeno: {s.players[w].name}</b> {m.end}</p>}
+        {m.steps.slice(0, won.length + 1).map((x, i) => i < won.length
+          ? <p key={i} className="done" style={{ ['--pc' as string]: PLAYER_COLORS[won[i]] }}><b>{x.text}: {s.players[won[i]].name}</b> {x.after}</p>
+          : <p key={i} className="task-line"><Icon name="goal" />{x.text}<span>+{MISSION_POINTS[m.shift][i]}</span></p>)}
+        {won.length < 2 && <p className="hint">Další krok se otevře, až někdo splní tenhle.</p>}
       </section>
       <h4>{solo(s) ? 'Tvoje zakázky' : `Zakázky: ${p.name}`}</h4>
       {p.contracts.map(c => {
@@ -132,6 +135,7 @@ function Case({ s }: { s: GameState }) {
             <header><h3>{x.title}</h3><b>+{x.points}</b></header>
             <p><em>{x.from}:</em> „{x.story}“</p>
             <p className="task-line"><Icon name="goal" />{x.text}<span>{c.have} z {x.need}</span></p>
+            <SwapContract s={s} id={c.id} />
           </section>
         );
       })}

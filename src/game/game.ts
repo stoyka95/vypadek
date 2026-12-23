@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { createGame, isLegal, MODULES, SHIFTS } from '../engine/engine';
 import { chooseCommand } from '../engine/bots';
 import { NODES, SHAFTS } from '../engine/map';
-import { CARDS, CONTRACT, EVENTS, KINDS, MISSION } from '../engine/content';
+import { CARDS, CONTRACT, EVENTS, KINDS, MISSION, MISSION_POINTS } from '../engine/content';
 import { FIND } from '../engine/finds';
 import { addFinds, BADGES, badgesFor, finishGame } from './profile';
 import { canUndoRound, newSession, redo, run, Session, undo, undoRound } from '../engine/session';
@@ -14,7 +14,7 @@ import { setSound, sfx, startAudio } from './audio';
 
 export interface LogLine { id: number; player: number | null; text: string; tone?: 'good' | 'bad' | 'ai'; /** Čí tah to byl a v kolikátém kole; podle toho se záznam skládá do skupin. */ turn?: { player: number; round: number } }
 export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean; follow: boolean; graphics: Graphics; /** Situace, které už hráči vysvětlila první rada. */ seen: string[] }
-const SAVE = 'vypadek.save.v3', SETTINGS = 'vypadek.settings.v1';
+const SAVE = 'vypadek.save.v5', SETTINGS = 'vypadek.settings.v1';
 
 const store = {
   get<T>(k: string): T | null { try { const s = localStorage.getItem(k); return s ? (JSON.parse(s) as T) : null; } catch { return null; } },
@@ -278,7 +278,7 @@ class Game {
     const n = 'player' in e ? s.players[e.player].name : '';
     if (e.e === 'uploaded' && e.points) this.say2(`+${e.points}`, `${n} nahrává data${e.sets ? ', úplná sbírka!' : ''}`, '#63d2ff');
     if (e.e === 'contractDone') this.say2('Zakázka splněna', `${n}: ${CONTRACT[e.id].title} (+${CONTRACT[e.id].points})`, '#6dffb0');
-    if (e.e === 'missionDone') this.say2(`Případ vyřešen: ${MISSION[e.id].title}`, `${n} bere ${MISSION[e.id].points} bodů. ${MISSION[e.id].end}`, '#ffd36a', 5500);
+    if (e.e === 'missionDone') this.say2(e.step === 2 ? `Případ uzavřen: ${MISSION[e.id].title}` : `Případ, krok ${e.step + 1} ze 3`, `${n} bere ${MISSION_POINTS[MISSION[e.id].shift][e.step]} bodů. ${MISSION[e.id].steps[e.step].after}`, '#ffd36a', 5500);
     if (e.e === 'duelFought') this.say2(`Duel ${e.rolls[0]} : ${e.rolls[1]}`, `Vítězí ${s.players[e.won ? e.player : e.rival].name}`, '#ffd36a');
     if (e.e === 'shiftStarted') this.say2(e.shift === SHIFTS ? 'Poslední směna' : `Směna ${e.shift}`, e.shift === SHIFTS ? 'Nahraná data mají hodnotu 150 %.' : 'Šachty se znovu zamkly.', '#ffc24a', 4200);
   }
@@ -292,8 +292,8 @@ class Game {
       if (e.e === 'boost' && e.player === i && e.delta < 0) add(`pohyb ${e.delta} (${who})`);
       if (e.e === 'tollPaid' && e.owner === i) add(`mýtné +1 (${who})`);
       if (e.e === 'swapped' && e.other === i) add(`${who} si s tebou mění místo`);
-      if (e.e === 'duelFought' && e.rival === i) add(e.won ? `${who} vyhrává duel${e.stolen ? ` a bere ti data: ${e.stolen}` : ''}` : `duel s hráčem ${who} je tvůj`);
-      if (e.e === 'missionDone') add(`případ má ${s.players[e.player].name}`);
+      if (e.e === 'duelFought' && e.rival === i) add(e.won ? `${who} vyhrává duel${e.stolen ? ` a bere ti data: ${e.stolen}` : ''}` : `duel s hráčem ${who} je tvůj${e.stolen ? `, bereš data: ${e.stolen}` : ''}`);
+      if (e.e === 'missionDone') add(`krok případu má ${s.players[e.player].name}`);
     });
   }
   private endSkip() { if (!this.skipping) return; this.skipping = false; if (this.board) this.board.skipping = false; }
@@ -379,10 +379,13 @@ class Game {
       case 'shaftHacked': this.say(e.player, `${n} odemyká: ${SHAFTS[e.shaft].name}`, 'good'); break;
       case 'tollPaid': this.say(e.player, `${n} platí mýtné, vybírá ${s.players[e.owner].name}`); break;
       case 'fragment': this.say(e.player, `${n} bere data (${KINDS[e.kind].name.toLowerCase()}): ${e.finds.map(f => FIND[f].title).join(', ') || `+${e.delta}`}`, 'good'); break;
-      case 'vault': if (e.result === 'opened') this.say(e.player, `${n} otevírá trezor`, 'good'); if (e.result === 'left') this.say(e.player, `${n} nechává trezor být`); if (e.result === 'poor') this.say(e.player, `${n} nemá energii na trezor`, 'bad'); break;
+      case 'vault': if (e.result === 'opened') this.say(e.player, `${n} otevírá trezor`, 'good'); if (e.result === 'alarm') this.say(e.player, `${n} spouští v trezoru poplach a bere jen jedny data`, 'bad'); if (e.result === 'left') this.say(e.player, `${n} nechává trezor být`); if (e.result === 'poor') this.say(e.player, `${n} nemá energii na trezor`, 'bad'); break;
       case 'tube': this.say(e.player, `${n} letí potrubím o ${e.path.length} pole dál`, 'good'); break;
-      case 'missionDone': this.say(e.player, `${n} řeší případ: ${MISSION[e.id].title}`, 'good'); this.say(null, MISSION[e.id].end, 'ai'); break;
-      case 'interference': if (e.result === 'paid') this.say(e.player, `${n} opravuje rušení`); if (e.result === 'stalled') this.say(e.player, `${n} uvázl v rušení`, 'bad'); if (e.result === 'shielded') this.say(e.player, `${n}: stínění drží`, 'good'); break;
+      case 'missionDone': this.say(e.player, `${n} plní krok případu: ${MISSION[e.id].steps[e.step].text}`, 'good'); this.say(null, MISSION[e.id].steps[e.step].after, 'ai'); break;
+      case 'dataLost': this.say(e.player, `${n} ztrácí data v rušení`, 'bad'); break;
+      case 'cardGift': this.say(e.player, e.card ? `${n} dostává kartu ${CARDS[e.card].name}` : `${n} má karet plnou ruku`, 'good'); break;
+      case 'contractSwapped': this.say(e.player, `${n} mění zakázku: ${CONTRACT[e.to].title}`); break;
+      case 'interference': if (e.result === 'paid') this.say(e.player, `${n} opravuje rušení`); if (e.result === 'stalled') this.say(e.player, `${n} čeká, až rušení přejde`, 'bad'); if (e.result === 'shielded') this.say(e.player, `${n}: stínění drží`, 'good'); break;
       case 'terminalResolved': { const o = TERMINALS[e.terminal][e.option]; this.say(e.player, `${n}: ${o.label}`); this.say(null, o.after, 'ai'); break; }
       case 'moduleBought': this.say(e.player, `${n} montuje ${MODULES[e.module].name.toLowerCase()}`, 'good'); break;
       case 'uploaded': this.say(e.player, `${n} nahrává data za ${e.points} b.`, 'good'); break;

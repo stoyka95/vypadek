@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLAYER_COLORS } from '../board/theme';
 import { KINDS } from '../engine/content';
-import { load, MODULES, terminalAt } from '../engine/engine';
+import { load, MODULES, PERKS, terminalAt } from '../engine/engine';
 import { SHAFTS } from '../engine/map';
 import { describeEffect, TERMINALS } from '../engine/terminals';
 import type { GameState } from '../engine/types';
@@ -25,6 +25,7 @@ export function Operators({ s }: { s: GameState }) {
           ...(p.stalled ? [{ t: 'stojí', bad: true, d: 'Rušení nebo terminál: v dalším tahu se nepohne.' }] : []),
           ...(p.boost ? [{ t: `${p.boost > 0 ? '+' : '−'}${Math.abs(p.boost)}`, icon: 'move', bad: p.boost < 0, d: 'Pohyb: přičte se k příštímu hodu.' }] : []),
           ...(p.combo >= 2 ? [{ t: `${p.combo}×`, icon: 'flag', bad: false, d: 'Série: tahy po sobě zakončené na různých užitečných polích. Každý další dává body navíc.' }] : []),
+          ...(p.perk ? [{ t: PERKS[p.perk].name, icon: undefined, bad: false, d: `${PERKS[p.perk].name}: ${PERKS[p.perk].desc}` }] : []),
           ...(p.modules.length ? [{ t: `${p.modules.length}`, icon: 'cog' as const, bad: false, d: `Vylepšení: ${p.modules.map(m => `${MODULES[m].name} (${MODULES[m].desc})`).join(', ')}` }] : []),
           ...(shafts.length ? [{ t: shafts.map(x => SHAFTS[x].name.replace('Šachta ', '')).join(' '), icon: 'open' as const, bad: false, d: `Odemčené šachty: ${shafts.map(x => SHAFTS[x].name).join(', ')}. Ostatní za průchod platí mýtné.` }] : []),
         ];

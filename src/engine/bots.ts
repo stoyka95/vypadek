@@ -1,7 +1,7 @@
-import { CONTRACT, MISSION } from './content';
-import { apply, cardCommands, hackCost, haulValue, legalCommands, load, RULES, totalRounds } from './engine';
+import { CONTRACT } from './content';
+import { apply, cardCommands, duelWon, hackCost, haulValue, legalCommands, load, missionStep, RULES, totalRounds } from './engine';
 import { distances, MAP } from './map';
-import { nextRandom } from './rng';
+import { nextRandom, rollInt } from './rng';
 import type { BotLevel, Command, GameState, ModuleId } from './types';
 
 const distCache = new Map<string, Record<string, number>>();
@@ -34,7 +34,8 @@ export function evaluate(s: GameState, me: number, W: Style = TUNE[me] ?? WEIGHT
   v += Math.min(p.energy, 14) * W.energy + Math.max(0, p.energy - 14) * 3;
   v += Math.min(p.combo, RULES.comboMax) * 12 + p.cards.length * 35;
   for (const c of p.contracts) { const x = CONTRACT[c.id]; v += (x.points * W.contract * c.have) / x.need; }
-  if (s.mission.winner === null) { const m = MISSION[s.mission.id]; v += (m.points * 0.45 * Math.min(m.need, p.stats[m.metric] ?? 0)) / m.need; }
+  const m = missionStep(s);
+  if (m) v += (m.points * 0.45 * s.mission.have[me]) / m.need;
   for (const m of p.modules) v += VALUE[m] * Math.min(1, roundsLeft / 20);
   if (p.stalled) v -= W.step * 4 + 10;
   for (const o of Object.values(s.owners)) if (o === me) v += 12 * (s.players.length - 1);
@@ -46,23 +47,42 @@ interface Plan { first: Command; state: GameState; v: number }
 function plans(s: GameState, me: number, W: Style, first: Command | null = null, out: Plan[] = []): Plan[] {
   for (const c of legalCommands(s)) {
     // Na náhodu se bot dívat nesmí: duel a přehození neodehrává dopředu.
-    if ((c.t === 'duel' && c.go) || c.t === 'buyCard') continue;
+    if (c.t === 'buyCard' || c.t === 'swapContract') continue;
+    if ((c.t === 'duel' && c.go) || (c.t === 'vault' && c.take === 2)) { out.push({ first: first ?? c, state: s, v: gamble(s, c, me, W) }); continue; }
     if (c.t === 'playCard' && c.card !== 'key' && c.card !== 'charge') continue;
     if (c.t === 'endTurn') out.push({ first: first ?? c, state: s, v: evaluate(s, me, W) });
-    else {
-      const bonus = c.t === 'duel' ? duelValue(s, me) : 0;
-      const from = out.length;
-      plans(apply(s, c).state, me, W, first ?? c, out);
-      if (bonus) for (let i = from; i < out.length; i++) out[i].v += bonus;
-    }
+    else plans(apply(s, c).state, me, W, first ?? c, out);
   }
   return out;
 }
 
-function duelValue(s: GameState, me: number): number {
-  const q = s.players[s.duel!], mine = s.players[me];
-  const gain = load(q) ? 75 : Math.min(2, q.energy) * 9;
-  return 0.58 * (gain + RULES.duel) - 0.42 * (Math.min(2, mine.energy) * 9 + 30);
+/** Semínko, po kterém padnou kostky `a` a `b`. Bot tak zkouší možné výsledky, aniž by viděl ten skutečný. */
+const loaded = new Map<string, number>();
+function seedFor(a: number, b: number): number {
+  for (let x = loaded.size * 40 + 1; loaded.size < 36; x++) {
+    const [p, r] = rollInt(x, 6), k = `${p}${rollInt(r, 6)[0]}`;
+    if (!loaded.has(k)) loaded.set(k, x);
+  }
+  return loaded.get(`${a}${b}`)!;
+}
+/** Cena sázky: průměr dobrého a špatného konce. Kdo prohrává, riskuje raději, kdo vede, míň. */
+function gamble(s: GameState, c: Command, me: number, W: Style): number {
+  const p = s.players[me], q = s.duel === null ? null : s.players[s.duel];
+  let chance = 1 - RULES.alarm / 6;
+  if (q) { let n = 0; for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) if (duelWon(p, q, a, b)) n++; chance = n / 36; }
+  const end = (rng: number) => evaluate(apply({ ...s, rng }, c).state, me, W);
+  const good = end(seedFor(6, 1)), bad = end(seedFor(1, 6)), rest = s.players.filter(x => x.id !== me).map(x => x.score);
+  const mood = p.score < Math.min(...rest) ? 0.12 : p.score > Math.max(...rest) ? -0.12 : 0;
+  return chance * good + (1 - chance) * bad + mood * Math.sqrt(chance * (1 - chance)) * Math.abs(good - bad);
+}
+
+/** Zakázky, které se při běžné hře samy nesplní. */
+const STUCK = new Set(['duel', 'tube', 'hack', 'module', 'clock', 'repair', 'vault', 'crate', 'card', 'shaft']);
+function swapPlan(s: GameState, me: number): Command | null {
+  const p = s.players[me];
+  if (p.energy < 8 || (s.round - 1) % s.shiftLen < 4) return null;
+  const c = p.contracts.find(x => x.have === 0 && STUCK.has(x.id));
+  return c ? legalCommands(s).find(x => x.t === 'swapContract' && x.id === c.id) ?? null : null;
 }
 
 /** Karta, kterou se teď vyplatí zahrát, nebo null. */
@@ -91,8 +111,7 @@ export function chooseCommand(s: GameState, level: BotLevel): Command {
   const me = s.current;
   // Náhoda bota nesmí hýbat generátorem hry, jinak by se měnily hody.
   const [roll] = nextRandom((s.rng ^ (s.round * 7919 + me * 104729 + s.phase.length * 31 + s.players[me].energy * 13)) | 0);
-  if (s.phase === 'roll') return cardPlan(s, me) ?? { t: 'rollDice' };
-  if (s.phase === 'duel') return { t: 'duel', go: duelValue(s, me) > 0 };
+  if (s.phase === 'roll') return cardPlan(s, me) ?? swapPlan(s, me) ?? { t: 'rollDice' };
   const W = TUNE[me] ?? WEIGHTS;
   if (s.phase === 'action') { const c = cardPlan(s, me); if (c) return c; }
   const all = plans(s, me, W).sort((a, b) => b.v - a.v);

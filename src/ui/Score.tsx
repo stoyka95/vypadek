@@ -1,6 +1,6 @@
 import { PLAYER_COLORS } from '../board/theme';
 import { AWARDS, CARDS, CONTRACT, EVENTS, MISSION, type CardId, type Metric } from '../engine/content';
-import { cardCommands, load, ranking, RULES, SHIFTS } from '../engine/engine';
+import { cardCommands, isLegal, load, missionStep, ranking, RULES, SHIFTS } from '../engine/engine';
 import type { Command, GameState, Player, Source } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { Banner } from './Hud';
@@ -35,15 +35,16 @@ export function ShiftBar({ s }: { s: GameState }) {
 
 /** Případ směny, zakázky hráče a průběžný boj o vyznamenání. */
 export function Goals({ s, onOpen }: { s: GameState; onOpen: () => void }) {
-  const p = focus(s), you = solo(s), m = MISSION[s.mission.id], w = s.mission.winner;
+  const p = focus(s), you = solo(s), m = MISSION[s.mission.id], st = missionStep(s), won = s.mission.winners;
   return (
     <section className="goals" aria-label="Úkoly" style={color(p.id)}>
       <button className="case" onClick={onOpen} title={`${m.story} Klikni a otevře se spis.`} data-testid="mission">
-        <h2>Případ směny<small>+{m.points}</small></h2>
+        <h2>Případ směny{st && <small>+{st.points}</small>}</h2>
         <b>{m.title}</b>
-        {w !== null ? <span className="won" style={color(w)}>Vyřešeno: <i>{you && w === p.id ? 'ty' : s.players[w].name}</i></span> : <>
-          <span>{m.text}</span>
-          <span className="heat">{s.players.map(q => { const have = Math.min(m.need, q.stats[m.metric] ?? 0); return <i key={q.id} style={color(q.id)} title={`${q.name}: ${have} z ${m.need}`}>{Array.from({ length: m.need }, (_, k) => <u key={k} className={k < have ? 'on' : ''} />)}</i>; })}</span>
+        <span className="trail">{m.steps.map((x, i) => <i key={i} className={i < won.length ? 'done' : i === won.length ? 'now' : ''} style={i < won.length ? color(won[i]) : undefined} title={i < won.length ? `${x.text}: ${s.players[won[i]].name}` : i === won.length ? x.text : 'Další krok se teprve otevře'} />)}</span>
+        {!st ? <span className="won">Uzavřeno: {won.map((w, i) => <i key={i} style={color(w)}>{you && w === p.id ? 'ty' : s.players[w].name}</i>)}</span> : <>
+          <span>{st.text}</span>
+          <span className="heat">{s.players.map(q => { const have = s.mission.have[q.id]; return <i key={q.id} style={color(q.id)} title={`${q.name}: ${have} z ${st.need}`}>{st.need > 8 ? <em>{have}</em> : Array.from({ length: st.need }, (_, k) => <u key={k} className={k < have ? 'on' : ''} />)}</i>; })}</span>
         </>}
       </button>
       <h2>{you ? 'Tvoje zakázky' : `Zakázky: ${p.name}`}</h2>
@@ -53,6 +54,7 @@ export function Goals({ s, onOpen }: { s: GameState; onOpen: () => void }) {
           <li key={c.id} data-testid="contract" title={`${x.title}. ${x.from}: „${x.story}“`}>
             <span className="what">{x.text}</span><span className="pays"><em>{c.have} z {x.need}</em><b>+{x.points}</b></span>
             <i className="bar"><i style={{ width: `${(c.have / x.need) * 100}%` }} /></i>
+            <SwapContract s={s} id={c.id} />
           </li>
         );
       })}</ul>
@@ -68,6 +70,13 @@ export function Goals({ s, onOpen }: { s: GameState; onOpen: () => void }) {
       })}</ul></details>
     </section>
   );
+}
+
+/** Výměna zakázky, která se hráči nehodí. Jednou za směnu. */
+export function SwapContract({ s, id }: { s: GameState; id: string }) {
+  const g = useGame(), c = { t: 'swapContract', id } as const;
+  if (!g.canAct || !isLegal(s, c)) return null;
+  return <button className="swap" data-testid="swap" title={`Zahodit a dostat jinou. Stojí ${RULES.swap} energie a jde to jednou za směnu.`} onClick={() => g.act(c)}>vyměnit za {RULES.swap} energie</button>;
 }
 
 /** Proč karta zrovna nejde zahrát. */
@@ -134,7 +143,7 @@ export function Ceremony() {
             <span>{i + 1}. {p.name}</span><i className="bar"><i style={{ width: `${(p.score / top) * 100}%` }} /></i><b>{pts(p.score)}</b>
           </li>
         ))}</ol>
-        <div className="next-case"><small>Další případ</small><b>{MISSION[s.mission.id].title}</b><p>{MISSION[s.mission.id].story}</p><span>{MISSION[s.mission.id].text}<em>+{MISSION[s.mission.id].points}</em></span></div>
+        <div className="next-case"><small>Další případ</small><b>{MISSION[s.mission.id].title}</b><p>{MISSION[s.mission.id].story}</p><span>{MISSION[s.mission.id].steps[0].text}<em>+{missionStep(s)?.points}</em></span></div>
         <p className="hint">{e.shift === SHIFTS - 1 ? 'Následuje poslední směna: nahraná data mají hodnotu 150 %.' : 'Poslední v pořadí dostává nouzový příděl: kartu a 4 energie.'}</p>
         <button className="btn primary" data-primary data-testid="next-shift" autoFocus onClick={() => g.closeCeremony()}>Začít další směnu</button>
       </div>

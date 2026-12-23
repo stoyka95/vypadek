@@ -9,9 +9,9 @@ const FIRST: Record<string, { title: string; text: string }> = {
   assign: { title: 'Dvě kostky, dvě možnosti', text: 'U každé vidíš, kde skončíš. Počítá se jen pole, na kterém se zastavíš.' },
   branch: { title: 'Rozcestí', text: 'V archivu leží data, za ta jsou body. Hlavní chodba dobíjí energii. Šachta je zkratka za energii.' },
   loaded: { title: 'Máš první data', text: `Body za ně dostaneš až v Jádru: ${RULES.data} za kus a ${RULES.set} navíc za trojici různých.` },
-  interference: { title: 'Rušení', text: 'Každá možnost něco stojí. Vyber tu, která ti teď vadí nejmíň.' },
-  vault: { title: 'Trezor', text: 'V každém sálu je jeden a za směnu se dá otevřít jen jednou.' },
-  duel: { title: 'Duel', text: 'Oba hodíte kostkou, vyšší číslo vyhrává. Dívej se, co soupeř veze.' },
+  interference: { title: 'Rušení', text: 'Energie, čas, nebo data: vyber, co ti teď chybí nejmíň.' },
+  vault: { title: 'Trezor', text: 'Jeden kus je jistý. Na dva hodíš kostkou a při 1 nebo 2 spustíš poplach. Za směnu jde otevřít jen jednou.' },
+  duel: { title: 'Duel', text: 'Oba hodíte kostkou, vyšší číslo vyhrává. Kolik dat vsadíš, tolik můžeš získat i ztratit.' },
   dock: { title: 'Servisní dok', text: 'Vylepšení platí do konce hry, takže se nejvíc vyplatí na začátku.' },
 };
 function situation(s: GameState): string | null {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PLAYER_COLORS } from '../board/theme';
-import type { Control, PlayerSetup } from '../engine/types';
+import { PERKS } from '../engine/engine';
+import type { Control, PerkId, PlayerSetup } from '../engine/types';
 import { game } from '../game/game';
 import { startAudio } from '../game/audio';
 import { CONTROL } from './text';
@@ -18,7 +19,7 @@ export function shiftLength(min: number, players: PlayerSetup[]): number {
 }
 
 const NAMES = ['Operátor 1', 'Vega', 'Orlov', 'Iris'];
-const DEFAULT: PlayerSetup[] = [{ name: NAMES[0], control: 'human' }, { name: NAMES[1], control: 'normal' }, { name: NAMES[2], control: 'normal' }];
+const DEFAULT: PlayerSetup[] = [{ name: NAMES[0], control: 'human', perk: 'courier' }, { name: NAMES[1], control: 'normal', perk: 'guard' }, { name: NAMES[2], control: 'normal', perk: 'fixer' }];
 
 export function Setup({ onGuide, onRules, onSettings, onFinds }: { onFinds: () => void; onGuide: () => void; onRules: () => void; onSettings: () => void }) {
   const [players, setPlayers] = useState(DEFAULT);
@@ -50,10 +51,14 @@ export function Setup({ onGuide, onRules, onSettings, onFinds }: { onFinds: () =
               <select aria-label={`Kdo hraje za ${i + 1}. operátora`} data-testid={`control-${i}`} value={p.control} onChange={e => upd(i, { control: e.target.value as Control })}>
                 {(Object.keys(CONTROL) as Control[]).map(c => <option key={c} value={c}>{CONTROL[c]}</option>)}
               </select>
+              <select className="perk" aria-label={`Schopnost ${i + 1}. operátora`} data-testid={`perk-${i}`} value={p.perk} title={PERKS[p.perk!].desc} onChange={e => upd(i, { perk: e.target.value as PerkId })}>
+                {(Object.keys(PERKS) as PerkId[]).map(k => <option key={k} value={k}>{PERKS[k].name}</option>)}
+              </select>
               <IconButton icon="close" label={`Odebrat ${i + 1}. operátora`} id={`remove-${i}`} disabled={players.length <= 2} onClick={() => setPlayers(players.filter((_, k) => k !== i))} />
+              <small className="perk-desc">{PERKS[p.perk!].name}: {PERKS[p.perk!].desc}</small>
             </div>
           ))}
-          {players.length < 4 && <button type="button" className="add" data-testid="add" onClick={() => setPlayers([...players, { name: NAMES.find(n => !players.some(p => p.name === n)) ?? NAMES[players.length], control: 'normal' }])}>Přidat operátora</button>}
+          {players.length < 4 && <button type="button" className="add" data-testid="add" onClick={() => setPlayers([...players, { name: NAMES.find(n => !players.some(p => p.name === n)) ?? NAMES[players.length], control: 'normal', perk: (Object.keys(PERKS) as PerkId[]).find(k => !players.some(p => p.perk === k)) ?? 'scout' }])}>Přidat operátora</button>}
         </fieldset>
         <label className="length"><span>Délka hry<small>3 směny po {shiftLength(LENGTHS[length].min, players)} kolech</small></span><select data-testid="length" value={length} onChange={e => setLength(e.target.value as Length)}>{(Object.keys(LENGTHS) as Length[]).map(k => <option key={k} value={k}>{LENGTHS[k].label}</option>)}</select></label>
         <label className="check"><input type="checkbox" role="switch" data-testid="overseer" checked={overseer} onChange={e => setOverseer(e.target.checked)} /><span>Správce se prochází<small>AI po každém kole zhasíná část hlavní chodby</small></span></label>

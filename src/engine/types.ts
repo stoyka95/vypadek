@@ -5,12 +5,16 @@ export interface MapNode { id: string; type: FieldType; x: number; y: number; h:
 export interface Shaft { id: string; junction: string; entry: string; exit: string; cost: number; name: string }
 export interface StationMap { name: string; start: string; core: string; nodes: MapNode[]; shafts: Shaft[] }
 
+/** Schopnost operátora, platí celou hru. */
+export type PerkId = 'courier' | 'fixer' | 'scout' | 'guard';
 export type ModuleId = 'servo' | 'shield' | 'converter' | 'grip';
 export type BotLevel = 'easy' | 'normal' | 'smart';
 export type Control = 'human' | BotLevel;
 
 export interface Player {
-  id: number; name: string; control: Control; node: string; energy: number;
+  id: number; name: string; control: Control; node: string; energy: number; perk: PerkId | null;
+  /** Posun záznamů na terminálech, aby v každé hře čekaly jinde. */ salt: number;
+  /** Už v této směně vyměnil zakázku? */ swapped: boolean;
   /** Data u sebe podle druhu. Body z nich jsou až po nahrání v Jádru. */
   cargo: readonly [number, number, number];
   score: number; tally: Readonly<Record<Source, number>>;
@@ -36,8 +40,8 @@ export interface GameState {
   readonly event: { readonly id: EventId; readonly left: number } | null; readonly forecast: EventId | null;
   /** Poslední událost stanice, aby se hned neopakovala. Starší uložené hry ji nemají. */
   readonly lastEvent?: EventId | null;
-  /** Případ směny: společný úkol, body bere první, kdo ho splní. */
-  readonly mission: { readonly id: string; readonly winner: number | null };
+  /** Případ směny na tři kroky. `winners` jsou hráči, kteří kroky splnili, `have` postup hráčů v tom právě otevřeném. */
+  readonly mission: { readonly id: string; readonly winners: readonly number[]; readonly have: readonly number[] };
   /** Trezory vybrané v téhle směně. Do jejího konce jsou prázdné. */
   readonly emptied: readonly string[];
   /** Kolik nálezů každého druhu už ve hře padlo. */
@@ -49,10 +53,10 @@ export interface GameState {
 export type Command =
   | { t: 'rollDice' } | { t: 'assignDice'; move: 0 | 1 } | { t: 'chooseBranch'; to: string }
   | { t: 'hackShaft'; shaft: string } | { t: 'resolveTerminal'; option: 'A' | 'B' }
-  | { t: 'resolveInterference'; pay: boolean } | { t: 'vault'; open: boolean } | { t: 'buyModule'; module: ModuleId } | { t: 'duel'; go: boolean }
+  | { t: 'resolveInterference'; way: 'pay' | 'stay' | 'push' } | { t: 'vault'; take: 0 | 1 | 2 } | { t: 'swapContract'; id: string } | { t: 'buyModule'; module: ModuleId } | { t: 'duel'; go: boolean; /** Kolik dat je v sázce; 0 je duel o energii. */ stake?: number }
   | { t: 'playCard'; card: CardId; target?: number } | { t: 'overclock' } | { t: 'buyCard' } | { t: 'endTurn' };
 
-export type EnergyReason = 'dice' | 'power' | 'toll' | 'terminal' | 'interference' | 'sabotage' | 'card' | 'duel' | 'relief' | 'vault';
+export type EnergyReason = 'dice' | 'power' | 'toll' | 'terminal' | 'interference' | 'sabotage' | 'card' | 'duel' | 'relief' | 'vault' | 'contract';
 export type GameEvent =
   | { e: 'diceRolled'; player: number; dice: [number, number] }
   | { e: 'diceAssigned'; player: number; move: 0 | 1; steps: number; energy: number; stalled: boolean }
@@ -62,10 +66,12 @@ export type GameEvent =
   | { e: 'shaftHacked'; player: number; shaft: string; cost: number }
   | { e: 'tollPaid'; player: number; owner: number; shaft: string }
   | { e: 'fragment'; player: number; delta: number; node: string; kind: Kind; finds: string[] }
-  | { e: 'vault'; player: number; node: string; result: 'prompt' | 'opened' | 'left' | 'poor' }
+  | { e: 'vault'; player: number; node: string; result: 'prompt' | 'opened' | 'alarm' | 'left' | 'poor'; roll?: number }
   | { e: 'tube'; player: number; from: string; to: string; path: string[] }
-  | { e: 'missionDone'; player: number; id: string }
-  | { e: 'interference'; player: number; node: string; result: 'prompt' | 'paid' | 'stalled' | 'shielded' }
+  | { e: 'missionDone'; player: number; id: string; step: number }
+  | { e: 'dataLost'; player: number; cargo: [number, number, number] }
+  | { e: 'contractSwapped'; player: number; from: string; to: string }
+  | { e: 'interference'; player: number; node: string; result: 'prompt' | 'paid' | 'stalled' | 'pushed' | 'shielded' }
   | { e: 'terminalOpened'; player: number; terminal: string }
   | { e: 'terminalResolved'; player: number; terminal: string; option: 'A' | 'B' }
   | { e: 'stall'; player: number } | { e: 'boost'; player: number; delta: number }
@@ -81,14 +87,15 @@ export type GameEvent =
   | { e: 'swapped'; player: number; other: number }
   | { e: 'contractDone'; player: number; id: string }
   | { e: 'duelOffered'; player: number; rival: number }
-  | { e: 'duelFought'; player: number; rival: number; rolls: [number, number]; won: boolean; stolen: number }
+  | { e: 'duelFought'; player: number; rival: number; rolls: [number, number]; won: boolean; stake: number; /** Kolik dat změnilo majitele. */ stolen: number }
   | { e: 'forecast'; id: EventId } | { e: 'stationEvent'; id: EventId } | { e: 'eventEnded'; id: EventId }
+  | { e: 'cardGift'; player: number; card: CardId | null }
   | { e: 'relief'; player: number; card: CardId | null }
   | { e: 'shiftEnded'; shift: number; awards: { id: AwardId; players: number[]; value: number }[]; last: boolean }
   | { e: 'shiftStarted'; shift: number }
   | { e: 'turnStarted'; player: number; round: number }
   | { e: 'overseerMoved'; path: string[]; darkened: string[] } | { e: 'gameOver' };
 
-export interface PlayerSetup { name: string; control: Control }
+export interface PlayerSetup { name: string; control: Control; perk?: PerkId }
 export interface GameOptions { seed: number; players: PlayerSetup[]; overseer?: boolean; shiftLen?: number }
 export interface Result { state: GameState; events: GameEvent[] }

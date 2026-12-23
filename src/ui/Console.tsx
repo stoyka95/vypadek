@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Board } from '../board/board';
 import { PLAYER_COLORS } from '../board/theme';
-import { canHack, energyFromDie, fieldType, hackCost, load, moduleCost, MODULES, RULES, stepsFor } from '../engine/engine';
+import { canHack, energyFromDie, fieldType, hackCost, load, moduleCost, MODULES, noiseCost, RULES, stakes, stepsFor } from '../engine/engine';
 import { NODES, SHAFTS } from '../engine/map';
 import type { Command, GameState, ModuleId } from '../engine/types';
 import { game, useGame } from '../game/game';
@@ -56,9 +56,9 @@ function todo(s: GameState): { step: number; title: string; text: string } {
     }
     case 'branch': return { step: 2, title: 'Vyber cestu', text: `Stojíš na rozcestí, ${plural(s.steps, 'zbývá ti', 'zbývají ti', 'zbývá ti')} ${fields(s.steps)}.` };
     case 'terminal': return { step: 2, title: 'Odpověz terminálu', text: 'Přečti si záznam a vyber odpověď A, nebo B.' };
-    case 'interference': return { step: 2, title: 'Vyřeš rušení', text: 'Zaplať opravu, nebo příští tah zůstaneš stát.' };
-    case 'vault': return { step: 2, title: 'Otevřeš trezor?', text: 'Jsou v něm 2 data. Kdo ho otevře dřív, ten je má.' };
-    case 'duel': return { step: 2, title: `Potkáváš: ${s.players[s.duel!].name}`, text: 'Stojíte na stejném poli. Chceš duel kostek?' };
+    case 'interference': return { step: 2, title: 'Vyřeš rušení', text: 'Něco tě to stát bude: energii, čas, nebo data.' };
+    case 'vault': return { step: 2, title: 'Otevřeš trezor?', text: 'Jsou v něm 2 data. Vem jedno potichu, nebo riskuj poplach.' };
+    case 'duel': return { step: 2, title: `Potkáváš: ${s.players[s.duel!].name}`, text: `Vezeš data: ${load(p)}, soupeř: ${load(s.players[s.duel!])}. Kolik vsadíš?` };
     default: {
       const type = fieldType(s, p.node);
       if (type === 'core') return { step: 3, title: 'Ukonči tah', text: 'Jsi v Jádru, data jsou nahraná. Příští tah začínáš zase na startu.' };
@@ -205,24 +205,41 @@ function Actions({ s, advice, dice, show }: { s: GameState; advice: Advice | nul
         })}
       </div>
     );
-    case 'interference': return (
-      <div className="opts">
-        <button className={`btn choice${tip(advice, { t: 'resolveInterference', pay: true })}`} data-key="1" data-testid="pay" onClick={() => game.act({ t: 'resolveInterference', pay: true })}><b><Icon name="bolt" />Zaplatit {RULES.noise} energie</b><span className="lands">Dostaneš {RULES.repair} bodů za opravu</span></button>
-        <button className={`btn choice${tip(advice, { t: 'resolveInterference', pay: false })}`} data-key="2" data-testid="stay" onClick={() => game.act({ t: 'resolveInterference', pay: false })}><b><Icon name="pause" />Neplatit</b><span>Příští tah zůstaneš stát</span></button>
-      </div>
-    );
-    case 'vault': return (
-      <div className="opts">
-        <button className={`btn choice${tip(advice, { t: 'vault', open: true })}`} data-key="1" data-testid="vault-open" onClick={() => game.act({ t: 'vault', open: true })}><b><Icon name="vault" />Otevřít za {RULES.vault} energie</b><span className="lands">Vezmeš 2 data ({kindAt(p.node).plural})</span><span>Zbude ti {p.energy - RULES.vault} energie</span></button>
-        <button className={`btn choice${tip(advice, { t: 'vault', open: false })}`} data-key="2" data-testid="vault-leave" onClick={() => game.act({ t: 'vault', open: false })}><b><Icon name="move" />Nechat zavřený</b><span>Může ho otevřít někdo jiný</span></button>
-      </div>
-    );
-    case 'duel': { const q = s.players[s.duel!]; return (
-      <div className="opts">
-        <button className={`btn choice${tip(advice, { t: 'duel', go: true })}`} data-key="1" data-testid="duel-go" onClick={() => game.act({ t: 'duel', go: true })}><b><Icon name="swords" />Vyzvat na duel</b><span>Vyšší hod vyhrává, při remíze {q.modules.includes('shield') && !p.modules.includes('shield') ? 'soupeř' : 'ty'}</span><span className="lands">Výhra: {RULES.duel} bodů a {load(q) ? `data (${q.name} veze ${load(q)})` : 'až 2 energie'}. Prohra: až 2 energie pryč</span></button>
-        <button className={`btn choice${tip(advice, { t: 'duel', go: false })}`} data-key="2" data-testid="duel-no" onClick={() => game.act({ t: 'duel', go: false })}><b><Icon name="move" />Nechat být</b><span>Nic se nestane</span></button>
-      </div>
-    ); }
+    case 'interference': {
+      const cost = noiseCost(p), short = cost - p.energy, n = load(p);
+      return (
+        <div className="opts">
+          <button className={`btn choice${tip(advice, { t: 'resolveInterference', way: 'pay' })}`} data-key="1" data-testid="pay" disabled={short > 0} onClick={() => game.act({ t: 'resolveInterference', way: 'pay' })}><b><Icon name="bolt" />Opravit za {cost} energie</b><span className="lands">Dostaneš {RULES.repair} bodů a jdeš dál</span>{short > 0 && <span className="no">Chybí {short}</span>}</button>
+          <button className={`btn choice${tip(advice, { t: 'resolveInterference', way: 'stay' })}`} data-key="2" data-testid="stay" onClick={() => game.act({ t: 'resolveInterference', way: 'stay' })}><b><Icon name="pause" />Počkat</b><span>Příští tah stojíš</span><span className="gain">+{RULES.rest} energie</span></button>
+          <button className={`btn choice${tip(advice, { t: 'resolveInterference', way: 'push' })}`} data-key="3" data-testid="push" disabled={!n} onClick={() => game.act({ t: 'resolveInterference', way: 'push' })}><b><Icon name="move" />Protlačit se</b><span>Jdeš dál bez placení</span><span className="no">{n ? 'Ztratíš 1 data' : 'Bez dat to nejde'}</span></button>
+        </div>
+      );
+    }
+    case 'vault': {
+      const kind = kindAt(p.node), short = RULES.vault[2] - p.energy;
+      return (
+        <div className="opts">
+          <button className={`btn choice${tip(advice, { t: 'vault', take: 1 })}`} data-key="1" data-testid="vault-1" onClick={() => game.act({ t: 'vault', take: 1 })}><b><Icon name="vault" />Vzít 1 potichu</b><span className="lands">Jistý {kind.name.toLowerCase()} za {RULES.vault[1]} energie</span></button>
+          <button className={`btn choice${tip(advice, { t: 'vault', take: 2 })}`} data-key="2" data-testid="vault-2" disabled={short > 0} onClick={() => game.act({ t: 'vault', take: 2 })}><b><Icon name="vault" />Vzít 2 za {RULES.vault[2]} energie</b><span>Kostka 3 až 6: máš oba {kind.plural}</span><span className="no">{short > 0 ? `Chybí ${short}` : 'Kostka 1 až 2: poplach, jen 1 a příště stojíš'}</span></button>
+          <button className={`btn choice${tip(advice, { t: 'vault', take: 0 })}`} data-key="3" data-testid="vault-leave" onClick={() => game.act({ t: 'vault', take: 0 })}><b><Icon name="move" />Nechat zavřený</b><span>Může ho otevřít někdo jiný</span></button>
+        </div>
+      );
+    }
+    case 'duel': {
+      const q = s.players[s.duel!], ties = q.perk === 'guard' ? p.perk !== 'guard' : q.modules.includes('shield') && p.perk !== 'guard' && !p.modules.includes('shield');
+      return (
+        <div className="opts duel">
+          {stakes(s).map((n, i) => (
+            <button key={n} className={`btn choice${tip(advice, { t: 'duel', go: true, stake: n })}`} data-key={i + 1} data-testid={`duel-${n}`} onClick={() => game.act({ t: 'duel', go: true, stake: n })}>
+              <b><Icon name="swords" />{n ? `Vsadit ${n} data` : 'O energii'}</b>
+              <span className="lands">Výhra: {RULES.duel} bodů a {n ? `${n} data` : 'až 2 energie'}</span>
+              <span className="no">Prohra: {n ? (load(p) ? `−${n} data` : `−${RULES.bail} energie`) : 'až −2 energie'}</span>
+            </button>
+          ))}
+          <button className={`btn choice${tip(advice, { t: 'duel', go: false })}`} data-key={stakes(s).length + 1} data-testid="duel-no" onClick={() => game.act({ t: 'duel', go: false })}><b><Icon name="move" />Nechat být</b><span>Vyšší hod vyhrává, remízu {ties ? 'bere soupeř' : 'bereš ty'}</span></button>
+        </div>
+      );
+    }
     case 'terminal': return <p className="story">Záznam je otevřený uprostřed obrazovky.</p>;
     case 'action': {
       const dock = fieldType(s, p.node) === 'dock', hack = canHack(s);

@@ -45,15 +45,15 @@ export function RulesDialog({ onClose, onGuide }: { onClose: () => void; onGuide
         <dl>
           <dt className="power">Napájecí uzel</dt><dd>+{RULES.power} energie</dd>
           <dt className="terminal-f">Terminál</dt><dd>Záznam a volba A nebo B. Následky vidíš předem.</dd>
-          <dt className="interference">Rušení</dt><dd>Zaplať {RULES.noise} energie a získej {RULES.repair} bodů za opravu, nebo příští tah stojíš.</dd>
+          <dt className="interference">Rušení</dt><dd>Oprav ho za {RULES.noise} energie a získej {RULES.repair} bodů, počkej (příští tah stojíš, +{RULES.rest} energie), nebo se protlač a ztrať 1 data.</dd>
           <dt className="dock">Servisní dok</dt><dd>Vylepšení do konce hry: {Object.values(MODULES).map(m => `${m.name.toLowerCase()} (${m.desc})`).join(', ')}. Každý další stojí o 1 energii víc.</dd>
-          <dt className="fragment">Trezor</dt><dd>Za {RULES.vault} energie vezmeš 2 data najednou. V každé směně ho jde otevřít jen jednou, pak je prázdný.</dd>
+          <dt className="fragment">Trezor</dt><dd>Za {RULES.vault[1]} energie vezmeš 1 data jistě. Za {RULES.vault[2]} energie zkusíš 2: při hodu 1 nebo 2 spustíš poplach, dostaneš jen 1 a příští tah stojíš. V každé směně jde otevřít jen jednou.</dd>
           <dt>Potrubí</dt><dd>Vystřelí tě o {RULES.tube} pole dopředu a platí pole, kde přistaneš.</dd>
           <dt>Chodba a rozcestí</dt><dd>{RULES.explore} bodů za průzkum, ale přeruší sérii.</dd>
           <dt>Zásilka</dt><dd>Žlutá krabice s kartou. Stačí přes ni projít. Když už máš {RULES.hand} karty, zůstane ležet.</dd>
         </dl>
         <h3>Soupeři</h3>
-        <p>Skončíš-li na poli se soupeřem, můžeš ho vyzvat na duel. Vyhraje vyšší hod a dostane 50 bodů. Když vyhraješ ty jako vyzyvatel, vezmeš soupeři jedna data, a pokud žádná nemá, až 2 energie. Když prohraješ, zaplatíš až 2 energie. Remíza patří vyzyvateli, pokud nemá soupeř štít. Na startu a v Jádru se nebojuje.</p>
+        <p>Skončíš-li na poli se soupeřem, můžeš ho vyzvat na duel. Vsadíš až 3 data, nejvýš tolik, kolik veze soupeř; vítěz je bere a má {RULES.duel} bodů. Bez dat jde hrát o energii, nebo ručit {RULES.bail} energie proti 1 datům. Remíza patří vyzyvateli, pokud nemá soupeř stínění nebo není Strážce. Na startu a v Jádru se nebojuje.</p>
         <h3>Šachty</h3>
         <p>Nejkratší cesta, ale zamčená. Kdo ji odemkne energií, tomu patří do konce směny. Ostatní mu za průchod platí mýtné ({RULES.toll} energie).</p>
         <h3>Události a Správce</h3>

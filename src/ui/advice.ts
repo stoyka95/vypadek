@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { chooseCommand } from '../engine/bots';
-import { CARDS } from '../engine/content';
+import { CARDS, CONTRACT } from '../engine/content';
 import { apply, fieldType, load, MODULES, totalRounds } from '../engine/engine';
 import { distances, NODES } from '../engine/map';
 import type { Command, GameState } from '../engine/types';
@@ -52,11 +52,12 @@ export function advise(s: GameState): Advice | null {
     case 'assignDice': return { command: c, text: `Vyber pohyb ${s.dice![c.move]}: ${outcome(s, c)}.` };
     case 'chooseBranch': { const n = NODES[c.to]; return { command: c, text: `Jdi ${n.route === 'archive' ? 'do archivu' : n.route === 'shaft' ? 'šachtou' : 'hlavní chodbou'}: ${outcome(s, c)}.${n.route === 'main' ? detour(s) : ''}` }; }
     case 'hackShaft': return { command: c, text: 'Odemkni šachtu, zkrátí ti cestu k Jádru.' };
-    case 'resolveInterference': return { command: c, text: c.pay ? 'Zaplať, jinak příští tah stojíš.' : 'Počkej a ušetři energii.' };
-    case 'vault': return { command: c, text: c.open ? 'Otevři trezor, dvoje data se vyplatí.' : 'Nech ho být, energii teď potřebuješ jinde.' };
+    case 'resolveInterference': return { command: c, text: c.way === 'pay' ? 'Oprav to, energie máš dost.' : c.way === 'push' ? 'Protlač se, čas je teď dražší než jedna data.' : 'Počkej, energii budeš potřebovat jinde.' };
+    case 'vault': return { command: c, text: c.take === 2 ? 'Riskni oba kusy, šance je 4 ze 6.' : c.take ? 'Vezmi jeden potichu, poplach by tě teď zdržel.' : 'Nech ho být, energii teď potřebuješ jinde.' };
     case 'buyModule': return { command: c, text: `Kup vylepšení ${MODULES[c.module].name.toLowerCase()}, platí do konce hry.` };
     case 'buyCard': return { command: c, text: 'Kup kartu, energie máš dost.' };
-    case 'duel': return { command: c, text: `${s.players[s.duel!].name}: ${c.go ? 'duel se vyplatí.' : 'duel se teď nevyplatí.'}` };
+    case 'duel': return { command: c, text: `${s.players[s.duel!].name}: ${c.go ? (c.stake ? `vsaď ${c.stake} data, výhra je pravděpodobnější.` : 'zkus duel o energii.') : 'duel se teď nevyplatí.'}` };
+    case 'swapContract': return { command: c, text: `Vyměň zakázku ${CONTRACT[c.id].title}, tahle ti nejde.` };
     case 'endTurn': return { command: c, text: 'Nic dalšího tu nezískáš, ukonči tah.' };
     default: return null;
   }
