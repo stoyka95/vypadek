@@ -6,7 +6,7 @@ import { TERMINALS, terminalFor } from './terminals';
 import type { Command, EnergyReason, FieldType, GameEvent, GameOptions, GameState, ModuleId, Player, Result, Source } from './types';
 
 /** Verze pravidel v záznamu hry. Zvýšit při každé změně, po které by staré záznamy dopadly jinak. */
-export const VERSION = 3;
+export const VERSION = 4;
 export const SHIFTS = 3;
 export const RULES = {
   startEnergy: [0, 3, 8, 12], power: 3, toll: 1, dockCost: 3, hand: 3, maxCrates: 3,
@@ -46,7 +46,7 @@ export function createGame(o: GameOptions): GameState {
 /** Případ směny podle semínka hry; nelosuje se z kostek, aby je neposunul. */
 function pickMission(seed: number, shift: number): string {
   const pool = MISSIONS.filter(m => m.shift === shift);
-  return pool[Math.abs(seed * 7 + shift * 13) % pool.length].id;
+  return pool[Math.floor(nextRandom((seed ^ Math.imul(shift, 0x9e3779b1)) | 0)[0] * pool.length)].id;
 }
 /** Hod z balíčku všech 36 dvojic. Nový se zamíchá, až když dojde. */
 function drawDice(s: Draft, p: Player): [number, number] {

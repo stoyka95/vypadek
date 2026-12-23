@@ -21,7 +21,7 @@ export function goal(s: GameState): string {
   if (n >= 3) return `Vezeš data: ${n}. Dones je do Jádra, zbývá ${fields(d)}.`;
   if (p.energy >= 14) return 'Energie máš dost, utrácej ji: za pole navíc, šachtu nebo nákup v doku.';
   if (n) return `Vezeš data: ${n}. Další leží v archivu, body za ně dostaneš v Jádru.`;
-  return 'Jdi pro data. Leží jen v archivech, na hlavní chodbě nejsou.';
+  return 'Cíl jsou data. Leží v archivech; hlavní chodbou jdi jen pro energii.';
 }
 
 function outcome(s: GameState, c: Command): string {
@@ -36,6 +36,12 @@ function outcome(s: GameState, c: Command): string {
   return `skončíš na poli ${FIELD[fieldType(s, p.node)].name.toLowerCase()}`;
 }
 
+/** Proč tentokrát ne do archivu, i když jsou cílem data. */
+function detour(s: GameState): string {
+  const to = NODES[s.players[s.current].node].next.find(id => NODES[id].route === 'archive');
+  return to ? ` Archiv teď ne: ${outcome(s, { t: 'chooseBranch', to })}.` : '';
+}
+
 export function advise(s: GameState): Advice | null {
   if (s.phase === 'over' || s.phase === 'terminal') return null;
   const c = chooseCommand(s, 'smart');
@@ -44,13 +50,13 @@ export function advise(s: GameState): Advice | null {
     case 'playCard': return { command: c, text: `Zahraj kartu ${CARDS[c.card].name}${c.target === undefined ? '' : ` na hráče ${s.players[c.target].name}`}, teď se vyplatí.` };
     case 'overclock': return { command: c, text: 'Přetaktuj a ujdi o pole víc, skončíš na lepším místě.' };
     case 'assignDice': return { command: c, text: `Vyber pohyb ${s.dice![c.move]}: ${outcome(s, c)}.` };
-    case 'chooseBranch': { const n = NODES[c.to]; return { command: c, text: `Jdi ${n.route === 'archive' ? 'do archivu' : n.route === 'shaft' ? 'šachtou' : 'hlavní chodbou'}: ${outcome(s, c)}.` }; }
+    case 'chooseBranch': { const n = NODES[c.to]; return { command: c, text: `Jdi ${n.route === 'archive' ? 'do archivu' : n.route === 'shaft' ? 'šachtou' : 'hlavní chodbou'}: ${outcome(s, c)}.${n.route === 'main' ? detour(s) : ''}` }; }
     case 'hackShaft': return { command: c, text: 'Odemkni šachtu, zkrátí ti cestu k Jádru.' };
     case 'resolveInterference': return { command: c, text: c.pay ? 'Zaplať, jinak příští tah stojíš.' : 'Počkej a ušetři energii.' };
     case 'vault': return { command: c, text: c.open ? 'Otevři trezor, dvoje data se vyplatí.' : 'Nech ho být, energii teď potřebuješ jinde.' };
     case 'buyModule': return { command: c, text: `Kup vylepšení ${MODULES[c.module].name.toLowerCase()}, platí do konce hry.` };
     case 'buyCard': return { command: c, text: 'Kup kartu, energie máš dost.' };
-    case 'duel': return { command: c, text: c.go ? 'Vyzvi ho na duel, vyplatí se to.' : 'Nech ho být, duel se teď nevyplatí.' };
+    case 'duel': return { command: c, text: `${s.players[s.duel!].name}: ${c.go ? 'duel se vyplatí.' : 'duel se teď nevyplatí.'}` };
     case 'endTurn': return { command: c, text: 'Nic dalšího tu nezískáš, ukonči tah.' };
     default: return null;
   }

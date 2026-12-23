@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { KINDS } from '../engine/content';
 import { HALLS } from './plan';
-import { canvasTexture, cut, dark, gearShape, keep, lit, mesh, metal, neon, pale } from './kit';
+import { blob, canvasTexture, cut, dark, gearShape, keep, lit, mesh, metal, neon, pale } from './kit';
 
 const STENCIL = '"Big Shoulders Stencil Display", sans-serif', MONO = '"IBM Plex Mono", monospace';
 export interface Moving { spin: { o: THREE.Object3D; v: number; axis: 'y' }[]; bob: { o: THREE.Object3D; y: number; p: number; a: number }[] }
@@ -10,7 +10,7 @@ export interface Moving { spin: { o: THREE.Object3D; v: number; axis: 'y' }[]; b
 export function decorate(root: THREE.Group, r: () => number): Moving {
   const out: Moving = { spin: [], bob: [] };
   let hall = HALLS[0];
-  const put = (o: THREE.Object3D, f: number, side: number, y = 0, s = 1) => { const [x, z] = hall.p(f, side); o.position.set(x, hall.h + y, z); o.scale.setScalar(s); root.add(o); return o; };
+  const put = (o: THREE.Object3D, f: number, side: number, y = 0, s = 1) => { const [x, z] = hall.p(f, side); o.position.set(x, hall.h + y, z); o.scale.setScalar(s); root.add(o, blob(0.95 * s, x, hall.h + 0.02, z)); return o; };
   const group = (...xs: THREE.Object3D[]) => { const g = new THREE.Group(); g.add(...xs); return g; };
   const [, B, D] = KINDS.map(k => k.color);
 

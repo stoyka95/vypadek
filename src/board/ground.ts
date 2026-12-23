@@ -1,34 +1,73 @@
 import * as THREE from 'three';
 import { NODES } from '../engine/map';
-import { V } from './kit';
+import { canvasTexture, V } from './kit';
+import { seeded } from './theme';
 
 /** Vlna světla, která běží po podlaze od bodu ven. */
 export interface Wave { x: number; z: number; r: number; v: number; power: number; color: THREE.Color }
 export const WAVES = 4;
 export const shared = {
+  /** Kde z pohledu kamery stojí figurka na tahu; co ji zakrývá, zprůhlední. `w` je zapnuto. */
+  uHero: { value: new THREE.Vector4(0, 0, -999, 0) },
   uTime: { value: 0 }, uPower: { value: 1 },
   uWave: { value: Array.from({ length: WAVES }, () => new THREE.Vector4(0, 0, -99, 0)) },
   uWaveColor: { value: Array.from({ length: WAVES }, () => new THREE.Color()) },
 };
+let dirt: THREE.Texture | null = null;
+/** Opotřebení podlahy: v červené velké skvrny, v zelené škrábance. Kreslí se jednou, za hry se jen čte. */
+const grime = () => (dirt ??= (() => {
+  const N = 512, r = seeded(5), t = canvasTexture(N, N, c => {
+    c.fillStyle = 'rgb(120,0,0)'; c.fillRect(0, 0, N, N);
+    c.globalCompositeOperation = 'lighter';
+    const spot = (x: number, y: number, q: number, col: string) => { for (const dx of [-N, 0, N]) for (const dy of [-N, 0, N]) { const g = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, q); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(x + dx - q, y + dy - q, q * 2, q * 2); } };
+    for (let i = 0; i < 26; i++) spot(r() * N, r() * N, 30 + r() * 70, 'rgba(70,0,0,1)');
+    for (let i = 0; i < 260; i++) { const x = r() * N, y = r() * N, a = r() * 7, l = 8 + r() * 46; c.strokeStyle = `rgba(0,${90 + r() * 150},0,.8)`; c.lineWidth = 0.6 + r() * 1.4; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + 3, y + Math.sin(a) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke(); }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
+  return t;
+})());
 /** Podlaha: tmavý lesklý kov se svítící šestiúhelníkovou mřížkou. */
-export function floorMaterial(color: string, base: string, lamp = { value: 1 }): THREE.MeshStandardMaterial {
+export function floorMaterial(color: string, base: string, lamp?: { value: number }, look = 0): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: base, roughness: 0.36, metalness: 0.55 });
+  if (!lamp) m.userData.key = `floor${color}${base}`;
   const tint = { value: new THREE.Color(color) };
   m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, shared, { uTint: tint, uLamp: lamp });
+    Object.assign(s.uniforms, shared, { uGrime: { value: grime() }, uTint: tint, uLamp: lamp ?? { value: 1 }, uLook: { value: look } });
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vW; varying float vUp;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz; vUp=normalize(mat3(modelMatrix)*objectNormal).y;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vW; varying float vUp; uniform float uTime,uPower; uniform vec3 uTint; uniform float uLamp; uniform vec4 uWave[${WAVES}]; uniform vec3 uWaveColor[${WAVES}];
+      varying vec3 vW; varying float vUp; uniform float uTime,uPower; uniform vec3 uTint; uniform float uLamp,uLook; uniform vec4 uWave[${WAVES}]; uniform vec3 uWaveColor[${WAVES}];
+      uniform sampler2D uGrime;
+      float gWear,gWet;
       float hexD(vec2 p){ p=abs(p); return max(dot(p,vec2(.5,.8660254)),p.x); }
       float hexLine(vec2 u){ vec2 r=vec2(1.,1.7320508),h=r*.5; vec2 a=mod(u,r)-h,b=mod(u-h,r)-h; vec2 g=dot(a,a)<dot(b,b)?a:b; return 1.-smoothstep(.0,.05,.5-hexD(g)); }`)
+      // Povrch: oděrky a skvrny všude, v obytném sektoru prach, v laboratořích kaluže, ve strojovně olej.
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      { vec3 grime=texture2D(uGrime,vW.xz*.085).rgb; float big=grime.r, fine=grime.g;
+        gWear=smoothstep(.2,.8,fine); gWet=uLook==2.?smoothstep(.62,.7,big):uLook==3.?smoothstep(.74,.8,big):0.;
+        diffuseColor.rgb*=mix(.72,1.18,big)*(uLook==1.?1.12:1.)*(1.-gWet*.55)+gWear*.10;
+        roughnessFactor=clamp(roughnessFactor+(uLook==1.?.2:.06)*(1.-big)+gWear*.22-gWet*.34,.05,1.); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       { float up=smoothstep(.4,.9,vUp), g=hexLine(vW.xz*1.25);
-        vec3 e=uTint*(g*.13+.02)*uLamp;
+        vec3 e=uTint*(g*.13*(1.-gWet*.6)*(.55+.45*(1.-gWear))+.02)*uLamp;
         for(int i=0;i<${WAVES};i++){ float d=length(vW.xz-uWave[i].xy)-uWave[i].z; float k=exp(-d*d*(d>0.?6.:.55))*uWave[i].w; e+=uWaveColor[i]*k*(.1+g*1.1); }
         totalEmissiveRadiance+=e*up*uPower; }`);
   };
+  return m;
+}
+/** Zdi a dveře: kde by zakryly figurku na tahu, zprůhlední. */
+export function seeThrough<T extends THREE.Material>(m: T): T {
+  m.onBeforeCompile = s => {
+    s.uniforms.uHero = shared.uHero;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vEye;').replace('#include <project_vertex>', '#include <project_vertex>\nvEye=mvPosition.xyz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vEye; uniform vec4 uHero;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      if(uHero.w>.5){ vec3 d=normalize(uHero.xyz); float t=dot(vEye,d), far=length(uHero.xyz);
+        if(t<far-.8){ float r=length(vEye-d*t); vec2 q=floor(mod(gl_FragCoord.xy,2.)); float k=(q.x+q.y*2.-(q.x*q.y)*4.+1.)/4.; if(r<1.0+.7*k&&!(q.x+q.y<.5&&r>.55)) discard; } }`);
+  };
+  m.customProgramCacheKey = () => 'see';
+  m.userData.key ??= m.uuid;
   return m;
 }
 export const pipe = (pts: THREE.Vector3[], r: number, closed = false, seg = pts.length * 6) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed, 'centripetal'), seg, r, 6, closed);
@@ -52,7 +91,7 @@ export function ribbon(ids: string[], width: number, lift: number): THREE.Buffer
 }
 /** Světlo tekoucí po cestě ve směru chůze. */
 export function flow(color: string, power: number, speed = 0.5): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     uniforms: { uTime: shared.uTime, uPower: shared.uPower, uColor: { value: new THREE.Color(color) }, uK: { value: power }, uV: { value: speed } },
     vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
@@ -60,6 +99,8 @@ export function flow(color: string, power: number, speed = 0.5): THREE.ShaderMat
       void main(){ float y=abs(v.y), f=fract(v.x*.9+y*.38-uTime*uV), c=smoothstep(0.,.06,f)*(1.-smoothstep(.2,.3,f))*(1.-smoothstep(.6,.72,y)), e=smoothstep(.78,.9,y);
       float a=(.14+c*.75+e*.5)*uK*(.25+.75*uPower); gl_FragColor=vec4(uColor*a,a); }`,
   });
+  m.userData.key = `flow${color}${power}${speed}`;
+  return m;
 }
 /** Hlubina pod stanicí: voda, kruhy světla, svítící tvor a drobky plující vodou. */
 export function abyss(root: THREE.Group, random: () => number): THREE.ShaderMaterial[] {

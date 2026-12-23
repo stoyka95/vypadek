@@ -5,7 +5,7 @@ import { CARDS, EVENTS, KINDS, kindOfZone } from '../engine/content';
 import type { FieldType, GameEvent, GameState } from '../engine/types';
 import { Beacon, Crate, Dice, Robot, Warden } from './actors';
 import { Fx } from './fx';
-import { flow, ribbon } from './ground';
+import { flow, ribbon, shared } from './ground';
 import { V } from './kit';
 import { Labels, type Box, type Want } from './labels';
 import { DIST, FOV, Lens, PITCH, Stage, type Quality } from './stage';
@@ -91,6 +91,8 @@ export class Board {
   get drawing() { return performance.now() - this.last < 2000; }
   targets: { node: string; color: string }[] = [];
   preview: { nodes: string[]; ends: string[]; color: string } | null = null;
+  /** Kam může hráč s hozenými kostkami dojít. */
+  reachable: Set<string> | null = null;
   paused = false;
   speed = 1;
   skipping = false;
@@ -637,6 +639,7 @@ export class Board {
     if (this.world) this.world.visitors = this.drones.map((d, i) => ({ x: d.x, z: d.y, zone: this.zoneAt(i, d), active: this.state?.current === i }));
     this.marks();
     for (const b of this.beacons) b.update(t, calm);
+    if (this.world) this.world.focus = this.targets.length ? new Set(this.targets.map(x => x.node)) : this.preview ? new Set(this.preview.ends) : this.reachable;
     this.dice.update(gdt);
     this.fx.update(gdt);
     if (this.world) { this.world.power = this.power; this.world.update(dt, t, calm); }
@@ -666,8 +669,10 @@ export class Board {
     const w = this.walk, flat = PITCH - fly * 0.3 - (this.attract ? 0.12 : 0);
     this.aim(yaw + this.walkYaw * w, flat + (0.56 - flat) * w, DIST * (1 - fly * 0.25) * (1 - w) + 27 * w, { x: this.cam.x + sx, y: this.cam.y + sy, k: this.cam.k }, this.spotV.copy(this.walker).multiplyScalar(w));
     if (fly > 0) this.still = false;
+    if (me && !this.attract) { this.heroV.set(me.x, me.h + me.z + 0.8, me.y).applyMatrix4(this.lens.camera.matrixWorldInverse); shared.uHero.value.set(this.heroV.x, this.heroV.y, this.heroV.z, 1); } else shared.uHero.value.w = 0;
   }
   private spotV = V(0, 0, 0);
+  private heroV = V(0, 0, 0);
   /** Ve kterém sálu figurka právě je (počítá se z místa, ne z pole, aby sál zhasl až po odchodu). */
   private zoneAt(i: number, d: Drone): number {
     const n = this.state && NODES[this.state.players[i]?.node];

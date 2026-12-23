@@ -16,6 +16,8 @@ const P: Record<string, string> = {
 };
 /** Ikona podle druhu dat: obraz, zvuk, vzorek. */
 export const KIND_ICON = ['photo', 'wave', 'vial'] as const;
+/** Tvar ikony pro kreslení do vlastního obrázku. */
+export const iconPath = (name: string) => P[name];
 export function Icon({ name }: { name: string }) {
   return <svg className={`icon icon-${name}`} viewBox="0 0 24 24" aria-hidden="true"><path d={P[name]} /></svg>;
 }

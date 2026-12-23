@@ -82,13 +82,15 @@ function cardPlan(s: GameState, me: number): Command | null {
   return null;
 }
 
+/** Jak často se bot splete a o kolik bodů horší tah ještě vezme. */
+const SLIP: Record<Exclude<BotLevel, 'smart'>, [number, number]> = { easy: [0.7, 160], normal: [0.45, 90] };
+
 export function chooseCommand(s: GameState, level: BotLevel): Command {
   const legal = legalCommands(s);
   if (legal.length === 1) return legal[0];
   const me = s.current;
   // Náhoda bota nesmí hýbat generátorem hry, jinak by se měnily hody.
   const [roll] = nextRandom((s.rng ^ (s.round * 7919 + me * 104729 + s.phase.length * 31 + s.players[me].energy * 13)) | 0);
-  if (level === 'easy') return legal[Math.floor(roll * legal.length)];
   if (s.phase === 'roll') return cardPlan(s, me) ?? { t: 'rollDice' };
   if (s.phase === 'duel') return { t: 'duel', go: duelValue(s, me) > 0 };
   const W = TUNE[me] ?? WEIGHTS;
@@ -98,7 +100,7 @@ export function chooseCommand(s: GameState, level: BotLevel): Command {
   if (s.phase === 'assign' && all[0].v < evaluate(s, me, W) + 60) { const c = cardCommands(s).find(x => x.t === 'playCard' && x.card === 'reroll'); if (c) return c; }
   if (all[0].first.t === 'endTurn' && s.players[me].energy >= RULES.cardCost + 6) { const c = legal.find(x => x.t === 'buyCard'); if (c) return c; }
   if (level === 'smart') return all[0].first;
-  // Normální bot se občas splete: vezme jednu z dalších dobrých možností.
-  const others = all.filter(x => x.v > all[0].v - 90);
-  return roll < 0.45 ? others[Math.floor((roll / 0.45) * others.length)].first : all[0].first;
+  // Slabší bot se plete: vezme jednu z dalších možností. Lehký častěji a hůř než normální.
+  const [often, slack] = SLIP[level], others = all.filter(x => x.v > all[0].v - slack);
+  return roll < often ? others[Math.floor((roll / often) * others.length)].first : all[0].first;
 }

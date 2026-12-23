@@ -95,10 +95,10 @@ test('kostky se zakutálí jednou za hod a jinak leží', async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as Window & { tumbles?: string[] };
     w.tumbles = [];
-    document.addEventListener('animationstart', e => { if (/^tumble2?$/.test(e.animationName)) w.tumbles!.push(e.animationName); }, true);
+    document.addEventListener('animationstart', e => { if (e.animationName === 'digit') w.tumbles!.push(e.animationName); }, true);
   });
   const tumbles = () => page.evaluate(() => (window as Window & { tumbles?: string[] }).tumbles!.slice().sort());
-  const pairs = (n: number) => [...Array(n).fill('tumble'), ...Array(n).fill('tumble2')];
+  const pairs = (n: number) => Array(2 * n).fill('digit');
   await start(page, 21, { humans: [1], players: 2 });
   expect(await tumbles()).toEqual([]);
 
@@ -245,6 +245,7 @@ test('pravidla a nastavení jdou otevřít a zavřít', async ({ page }) => {
 
 for (const [name, width, height] of [['mobil', 375, 812], ['tablet', 768, 1024], ['notebook', 1280, 640], ['full hd', 1920, 1080]] as const) {
   test(`rozložení se vejde: ${name}`, async ({ page }, info) => {
+    test.setTimeout(300_000); // k terminálu se dojde až po pár kolech a bez grafické karty to trvá
     await page.setViewportSize({ width, height });
     await page.goto('/?seed=11');
     await page.waitForTimeout(2800);

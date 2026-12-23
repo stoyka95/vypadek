@@ -10,10 +10,11 @@ import { Console } from './Console';
 import { Icon, IconButton, KIND_ICON } from './Icon';
 import { KINDS } from '../engine/content';
 import { Legend } from './Legend';
-import { Banner, LogPanel, Operators, PauseVeil, TerminalDialog } from './Hud';
+import { LogPanel, Operators, PauseVeil, TerminalDialog } from './Hud';
 import { GuideDialog } from './Guide';
 import { RulesDialog, SettingsDialog } from './Dialogs';
-import { Ceremony, EndScreen, Goals, ShiftBar, Toast } from './Score';
+import { Ceremony, EndScreen, Goals, ShiftBar } from './Score';
+import { Coach } from './Coach';
 import { CaseCard, Dossier, FindCard } from './Finds';
 import { Setup } from './Setup';
 import { fieldAt, focus, kindAt } from './text';
@@ -67,7 +68,7 @@ export function App() {
   useEffect(() => {
     if (!board) return;
     board.attract = !s;
-    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 176, b: consoleH } : { l: 20, r: side + 36, t: 76, b: consoleH + 18 });
+    board.setInsets(!s ? { l: 0, r: 0, t: 0, b: 0 } : small ? { l: 0, r: 0, t: 150, b: consoleH } : { l: 20, r: side + 36, t: 76, b: consoleH + 18 });
   }, [board, s, small, side, consoleH]);
 
   // Cíle na rozcestí jsou vidět i klikatelné přímo na plánu.
@@ -138,13 +139,13 @@ export function App() {
           <div className="side"><Operators s={s} />{!small && <Goals s={s} onOpen={() => openDialog('dossier')} />}</div>
           {roomy && <LogPanel live />}
           <div className="helpers">
-            <button className={`helper${sheet === 'legend' ? ' on' : ''}`} data-testid="legend-toggle" aria-expanded={sheet === 'legend'} onClick={() => setSheet(sheet === 'legend' ? null : 'legend')}><Icon name="list" />Co je co</button>
-            <button className="helper" data-testid="dossier-open" onClick={() => openDialog('dossier')}><Icon name="file" />Spis</button>
-            {!roomy && <button className={`helper${sheet === 'goals' ? ' on' : ''}`} data-testid="goals-toggle" aria-expanded={sheet === 'goals'} onClick={() => setSheet(sheet === 'goals' ? null : 'goals')}><Icon name="goal" />{small ? 'Úkoly a záznam' : 'Co se stalo'}</button>}
+            <button className={`helper${sheet === 'legend' ? ' on' : ''}`} data-testid="legend-toggle" aria-expanded={sheet === 'legend'} aria-label="Co je co" title="Co je co" onClick={() => { game.closeBrief(); setSheet(sheet === 'legend' ? null : 'legend'); }}><Icon name="list" /><span>Co je co</span></button>
+            <button className="helper" data-testid="dossier-open" aria-label="Spis" title="Spis" onClick={() => openDialog('dossier')}><Icon name="file" /><span>Spis</span></button>
+            {!roomy && <button className={`helper${sheet === 'goals' ? ' on' : ''}`} data-testid="goals-toggle" aria-expanded={sheet === 'goals'} onClick={() => setSheet(sheet === 'goals' ? null : 'goals')} aria-label={small ? 'Úkoly a záznam' : 'Co se stalo'} title={small ? 'Úkoly a záznam' : 'Co se stalo'}><Icon name="goal" /><span>Co se stalo</span></button>}
           </div>
           {sheet === 'legend' && <Legend onClose={() => setSheet(null)} />}
           {!roomy && sheet === 'goals' && <div className="drawer panel"><header><IconButton icon="close" label="Zavřít" id="drawer-close" onClick={() => setSheet(null)} /></header>{small && <Goals s={s} onOpen={() => openDialog('dossier')} />}<LogPanel /></div>}
-          {!(s.phase === 'over' && !g.busy) && <Console board={board} onHeight={setConsoleH} />}
+          {!(s.phase === 'over' && !g.busy) && <Console board={board} small={small} onHeight={setConsoleH} />}
           <div ref={tags} className="tags">
             {choices.map(c => (
               <button key={c.node} data-node={c.node} className={`tag${c.disabled ? ' off' : ''}`} disabled={!!c.disabled} data-testid={`tag-${c.node}`} onClick={() => choose(c)}
@@ -154,8 +155,7 @@ export function App() {
             ))}
           </div>
           {tip && !picking && <Tip tip={tip} s={s} w={size.w} />}
-          <Banner />
-          <Toast />
+          {!small && <Coach s={s} />}
           <CaseCard s={s} />
           <FindCard />
           <Ceremony />

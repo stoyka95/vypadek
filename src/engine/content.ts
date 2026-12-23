@@ -64,7 +64,7 @@ export const EVENTS = {
   draft: { name: 'Průvan', desc: 'Všichni mají +1 k pohybu.', color: '#63d2ff' },
   sale: { name: 'Výprodej', desc: 'Šachty i moduly jsou o 2 energie levnější.', color: '#4fe0d0' },
   calm: { name: 'Odstávka', desc: 'Rušení nepůsobí.', color: '#dff5ff' },
-  hunt: { name: 'Lovecká sezóna', desc: 'Vítěz duelu bere dvoje data.', color: '#ff6a6a' },
+  hunt: { name: 'Lovecká sezóna', desc: 'Vítěz duelu bere dvoje data.', color: '#ffb45e' },
 } as const;
 export type EventId = keyof typeof EVENTS;
 

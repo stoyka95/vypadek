@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { KINDS } from '../engine/content';
 import type { ModuleId } from '../engine/types';
-import { beam, canvasTexture, dark, ghost, halo, keep, lit, mesh, metal, neon, pale, token, V } from './kit';
+import { bake } from './bake';
+import { beam, blob, canvasTexture, dark, ghost, halo, keep, lit, mesh, metal, neon, pale, token, V } from './kit';
 import { TRAY } from './world';
 import { C, PLAYER_COLORS } from './theme';
 
@@ -15,6 +16,7 @@ export class Robot {
   private ring: THREE.Mesh;
   private spot: THREE.Mesh;
   private light: THREE.PointLight;
+  private shade: THREE.Mesh;
   private spin: THREE.Object3D | null = null;
   private eyes: THREE.Mesh[] = [];
   private key = '';
@@ -47,7 +49,9 @@ export class Robot {
     this.light.position.y = 1.6;
     this.bag.position.y = 0.75;
     b.add(this.gear);
-    this.root.add(b, this.ring, disc, this.spot, this.light, this.bag);
+    bake(b, [this.gear, ...this.eyes, ...(this.spin ? [this.spin] : [])]);
+    this.shade = blob(1);
+    this.root.add(b, this.ring, disc, this.spot, this.light, this.bag, this.shade);
   }
   private hat(i: number, col: string, skin: THREE.Material) {
     const g = new THREE.Group();
@@ -78,7 +82,7 @@ export class Robot {
     if (modules.includes('grip')) for (const s of [-1, 1]) this.gear.add(mesh(keep('rGrip', () => new THREE.TorusGeometry(0.12, 0.035, 6, 18, Math.PI * 1.4)), neon(C.gold, 1.3), s * 0.5, 0.42, 0.18, false));
     for (const e of this.eyes) { (e.material as THREE.MeshBasicMaterial).color.set(stalled ? C.danger : '#eafcff').multiplyScalar(1.9); e.scale.y = stalled ? 0.35 : 1; }
   }
-  place(x: number, y: number, z: number, lift: number) { this.root.position.set(x, y + lift, z); this.ring.position.y = 0.06 - lift; }
+  place(x: number, y: number, z: number, lift: number) { this.root.position.set(x, y + lift, z); this.ring.position.y = 0.06 - lift; this.shade.position.y = 0.03 - lift; this.shade.scale.setScalar(Math.max(0.3, 1 - lift * 0.4)); }
   update(dt: number, t: number, calm: boolean, active: boolean) {
     const k = 1 - Math.exp(-dt * 8), want = active ? 1.6 : 1.25;
     this.size += (want - this.size) * k;

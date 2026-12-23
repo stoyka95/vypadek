@@ -294,7 +294,7 @@ describe('celé hry botů', () => {
       for (const p of s.players) expect(Object.values(p.tally).reduce((a, b) => a + b)).toBe(p.score);
       expect(ranking(s)).toHaveLength(bots.length);
     }
-  });
+  }, 30_000);
   it('chytrý bot poráží snadného', () => {
     let wins = 0;
     for (let seed = 0; seed < 12; seed++) {

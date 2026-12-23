@@ -3,6 +3,7 @@ import { AWARDS, CARDS, CONTRACT, EVENTS, MISSION, type CardId, type Metric } fr
 import { cardCommands, load, ranking, RULES, SHIFTS } from '../engine/engine';
 import type { Command, GameState, Player, Source } from '../engine/types';
 import { game, useGame } from '../game/game';
+import { Banner } from './Hud';
 import { recorder } from '../game/recorder';
 import { BADGES, profile } from '../game/profile';
 import { same } from './advice';
@@ -15,7 +16,9 @@ export const pts = (n: number) => n.toLocaleString('cs-CZ');
 /** Nahoře uprostřed: která je směna, kolik kol zbývá a co se na stanici děje. */
 export function ShiftBar({ s }: { s: GameState }) {
   const inShift = Math.min(s.round - (s.shift - 1) * s.shiftLen, s.shiftLen), left = s.shiftLen - inShift;
-  const ev = s.event ?? null, next = s.forecast;
+  const g = useGame(), ev = s.event ?? null, next = s.forecast;
+  // Oznámení mají jedno místo a vidět je vždycky jen jedno: novinka, pak kdo je na tahu, pak událost stanice.
+  const busy = !!g.toast || (!!g.banner && !g.skipping && s.players[g.banner.player].control === 'human');
   return (
     <section className="shiftbar" aria-label="Průběh směny">
       <div className="shift-head">
@@ -23,8 +26,9 @@ export function ShiftBar({ s }: { s: GameState }) {
         <span><span className="round" data-testid="round">kolo {s.round}</span><span>{left ? `z ${s.shiftLen * SHIFTS}` : 'poslední ve směně'}</span></span>
       </div>
       <div className="shift-steps" title={left ? `Do konce směny ${plural(left, 'zbývá', 'zbývají', 'zbývá')} po tomhle ještě ${left} ${plural(left, 'kolo', 'kola', 'kol')}.` : 'Poslední kolo směny.'}>{Array.from({ length: s.shiftLen }, (_, i) => <i key={i} className={i < inShift - 1 ? 'past' : i === inShift - 1 ? 'now' : ''} />)}</div>
-      {ev && <p className="event" data-testid="event" style={{ ['--k' as string]: EVENTS[ev.id].color }}><b>{EVENTS[ev.id].name}</b> {EVENTS[ev.id].desc}</p>}
-      {!ev && next && s.round < s.shiftLen * SHIFTS && <p className="event soon" style={{ ['--k' as string]: EVENTS[next].color }}><b>Příští kolo: {EVENTS[next].name}</b> {EVENTS[next].desc}</p>}
+      <div className="notice">{g.toast ? <Toast /> : <Banner />}</div>
+      {ev && !busy && <p className="event" data-testid="event" style={{ ['--k' as string]: EVENTS[ev.id].color }}><b>{EVENTS[ev.id].name}</b> {EVENTS[ev.id].desc}</p>}
+      {!ev && !busy && next && s.round < s.shiftLen * SHIFTS && <p className="event soon" style={{ ['--k' as string]: EVENTS[next].color }}><b>Příští kolo: {EVENTS[next].name}</b> {EVENTS[next].desc}</p>}
     </section>
   );
 }
@@ -46,14 +50,14 @@ export function Goals({ s, onOpen }: { s: GameState; onOpen: () => void }) {
       <ul>{p.contracts.map(c => {
         const x = CONTRACT[c.id];
         return (
-          <li key={c.id} data-testid="contract" title={`${x.from}: „${x.story}“`}>
-            <span className="what"><b>{x.title}</b>{x.text}</span><span className="pays"><b>+{x.points}</b><em>{c.have} z {x.need}</em></span>
+          <li key={c.id} data-testid="contract" title={`${x.title}. ${x.from}: „${x.story}“`}>
+            <span className="what">{x.text}</span><span className="pays"><em>{c.have} z {x.need}</em><b>+{x.points}</b></span>
             <i className="bar"><i style={{ width: `${(c.have / x.need) * 100}%` }} /></i>
           </li>
         );
       })}</ul>
-      <h2>Vyznamenání<small>+{RULES.award} na konci směny</small></h2>
-      <ul className="race">{s.awards.map(id => {
+      <details className="race"><summary><h2>Vyznamenání<small>+{RULES.award} na konci směny</small></h2></summary>
+      <ul>{s.awards.map(id => {
         const has = (q: Player) => q.stats[id as Metric] ?? 0, best = Math.max(...s.players.map(has)), lead = s.players.filter(q => best && has(q) === best);
         return (
           <li key={id}>
@@ -61,7 +65,7 @@ export function Goals({ s, onOpen }: { s: GameState; onOpen: () => void }) {
             {lead.length > 0 && <em className="leads">vede {lead.map(q => <i key={q.id} style={color(q.id)}>{you && q.id === p.id ? 'ty' : q.name}</i>)} ({best}){!lead.includes(p) && <>, {you ? 'ty' : p.name} {has(p)}</>}</em>}
           </li>
         );
-      })}</ul>
+      })}</ul></details>
     </section>
   );
 }

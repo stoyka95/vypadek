@@ -19,6 +19,14 @@ export function mesh(g: THREE.BufferGeometry, m: THREE.Material | THREE.Material
   o.castShadow = shadow; o.receiveShadow = shadow;
   return o;
 }
+let shade: THREE.MeshBasicMaterial | null = null;
+/** Měkký stín na podlaze pod předmětem; díky němu předmět na zemi opravdu stojí. */
+export function blob(r: number, x = 0, y = 0.012, z = 0): THREE.Mesh {
+  shade ??= Object.assign(new THREE.MeshBasicMaterial({ color: '#000000', map: softDot(), transparent: true, opacity: 0.85, depthWrite: false }), { userData: { even: true, key: 'blob' } });
+  const o = mesh(keep('blob2', () => new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)), shade, x, y, z, false);
+  o.scale.set(r, 1, r); o.renderOrder = -0.5;
+  return o;
+}
 /** Svislý sloup světla, který nahoře mizí. */
 export function beam(color: string, r0: number, r1: number, h: number, opacity: number): THREE.Mesh {
   const g = new THREE.CylinderGeometry(r1, r0, h, 28, 1, true);
@@ -26,9 +34,18 @@ export function beam(color: string, r0: number, r1: number, h: number, opacity: 
   const m = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     uniforms: { uColor: { value: new THREE.Color(color) }, uA: { value: opacity } },
-    vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: 'uniform vec3 uColor; uniform float uA; varying vec2 v; void main(){ float a=pow(clamp(1.-v.y,0.,1.),1.7)*uA; gl_FragColor=vec4(uColor*a,a); }',
+    vertexShader: `varying vec2 v; varying float g;
+      #ifdef USE_INSTANCING
+      attribute float aGlow;
+      #endif
+      void main(){ v=uv; vec4 p=vec4(position,1.); g=1.;
+      #ifdef USE_INSTANCING
+      p=instanceMatrix*p; g=aGlow;
+      #endif
+      gl_Position=projectionMatrix*modelViewMatrix*p; }`,
+    fragmentShader: 'uniform vec3 uColor; uniform float uA; varying vec2 v; varying float g; void main(){ float a=pow(clamp(1.-v.y,0.,1.),1.7)*uA*g; gl_FragColor=vec4(uColor*a,a); }',
   });
+  m.userData.key = `beam${color}${opacity}`;
   return new THREE.Mesh(g, m);
 }
 /** Plochý obrazec vytažený do výšky, se středem v počátku. */

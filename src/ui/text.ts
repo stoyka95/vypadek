@@ -7,7 +7,7 @@ import type { Control, FieldType, GameState, ModuleId, Player } from '../engine/
 /** Vylepšení na tlačítko v doku, kam se celý popis nevejde. */
 export const MODULE_SHORT: Record<ModuleId, string> = { servo: '+1 k pohybu', shield: 'bez rušení', converter: '+2 energie z uzlů', grip: 'data i cestou' };
 export const FIELD: Record<FieldType, { name: string; icon: string; desc: string }> = {
-  fragment: { name: 'Data', icon: 'gem', desc: `Vezmeš je. V Jádru ${RULES.data} bodů za kus.` },
+  fragment: { name: 'Data', icon: 'photo', desc: `Fotka, reproduktor nebo baňka. V Jádru ${RULES.data} bodů za kus.` },
   core: { name: 'Jádro', icon: 'core', desc: `Cíl cesty: nahraješ data a ${RULES.descent} bodů navíc.` },
   power: { name: 'Energie', icon: 'bolt', desc: `Dobije ti ${RULES.power} energie.` },
   terminal: { name: 'Terminál', icon: 'screen', desc: 'Záznam, vybereš odpověď A, nebo B.' },
@@ -22,7 +22,7 @@ export const FIELD: Record<FieldType, { name: string; icon: string; desc: string
 export const CONTROL: Record<Control, string> = { human: 'Člověk', easy: 'Bot snadný', normal: 'Bot normální', smart: 'Bot chytrý' };
 export const ROUTE = {
   main: { name: 'Hlavní chodba', gives: 'Energie, žádná data', icon: 'bolt' },
-  archive: { name: 'Archiv', gives: 'Data, ale i rušení', icon: 'gem' },
+  archive: { name: 'Archiv', gives: 'Data, ale i rušení', icon: 'photo' },
   shaft: { name: 'Šachta', gives: 'Zkratka', icon: 'lock' },
 } as const;
 

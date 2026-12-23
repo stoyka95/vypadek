@@ -4,7 +4,7 @@ import { KINDS, kindOfZone } from '../engine/content';
 import { RULES } from '../engine/engine';
 import { MAP, NODES } from '../engine/map';
 import { Dialog } from './Dialogs';
-import { Icon } from './Icon';
+import { Icon, iconPath, KIND_ICON } from './Icon';
 
 type Focus = 'route' | 'data' | 'core' | 'energy';
 const dot = (id: string) => [NODES[id].x * 40, NODES[id].y * 34 - NODES[id].h * 12];
@@ -20,7 +20,7 @@ function Plan({ focus }: { focus: Focus }) {
   };
   const [sx, sy] = dot(MAP.start), [cx, cy] = dot(MAP.core);
   return (
-    <svg className="plan" viewBox="-800 -560 1600 1090" role="img" aria-label="Plán stanice: prstenec s Jádrem uprostřed">
+    <svg className="plan" viewBox="-800 -560 1600 1090" role="img" aria-label="Plán stanice: tři sály kolem Jádra">
       {MAP.nodes.flatMap(n => n.next.map(t => {
         const [x1, y1] = dot(n.id), [x2, y2] = dot(t), r = NODES[t].route ?? n.route;
         const hot = focus === 'data' ? r === 'archive' : focus === 'energy' ? r === 'main' : true;
@@ -29,7 +29,7 @@ function Plan({ focus }: { focus: Focus }) {
       {MAP.nodes.map(n => {
         const [x, y] = dot(n.id), on = lit(n.id), data = n.type === 'fragment';
         const col = data ? KINDS[kindOfZone(n.zone)].color : TYPE_COLOR[n.type];
-        if (data) return <path key={n.id} d={`M${x} ${y - 26}l17 26-17 26-17-26z`} fill={col} opacity={on || focus === 'route' ? 1 : 0.2} />;
+        if (data) return <g key={n.id} transform={`translate(${x - 34} ${y - 40}) scale(2.8)`} opacity={on || focus === 'route' ? 1 : 0.2}><rect width="24" height="24" rx="4" fill="#04121a" /><path d={iconPath(KIND_ICON[kindOfZone(n.zone)])} fill="none" stroke={col} strokeWidth="2.2" /></g>;
         return <ellipse key={n.id} cx={x} cy={y} rx={on ? 20 : 14} ry={on ? 11 : 8} fill={col} opacity={on ? 1 : 0.25} />;
       })}
       <circle cx={cx} cy={cy} r="58" className="core-ring" /><circle cx={cx} cy={cy} r="34" className="core-dot" />
@@ -41,13 +41,13 @@ function Plan({ focus }: { focus: Focus }) {
 }
 
 const STEPS: { title: string; plan?: Focus; body: ReactNode }[] = [
-  { title: 'O co jde', plan: 'route', body: <p>Ze <b>startu</b> vpředu jdeš stanicí dokola až do <b>Jádra</b> uprostřed. Cestou sbíráš data, v Jádru je proměníš v body. Pak tě hra vrátí na start a jdeš znovu. Kdo má na konci nejvíc bodů, vyhrál.</p> },
-  { title: 'Kde jsou data', plan: 'data', body: <p>Data jsou <b>barevné kosočtverce</b> a leží jen v <b>archivech</b>. Na rozcestí proto vyber <b>Archiv</b>, ne hlavní chodbu. Data vezmeš, když na jejich poli <b>skončíš tah</b>. S vylepšením Sběrač stačí jednou za tah projít.</p> },
+  { title: 'O co jde', plan: 'route', body: <p>Ze <b>startu</b> vlevo projdeš tři sály až do <b>Jádra</b> uprostřed. Cestou sbíráš data, v Jádru je proměníš v body. Pak tě hra vrátí na start a jdeš znovu. Kdo má na konci nejvíc bodů, vyhrál.</p> },
+  { title: 'Kde jsou data', plan: 'data', body: <p>V každém sálu leží jiná data: <b>fotky</b>, <b>reproduktory</b> a <b>baňky</b>. Najdeš je jen v <b>archivech</b>. Na rozcestí proto vyber <b>Archiv</b>, ne hlavní chodbu. Data vezmeš, když na jejich poli <b>skončíš tah</b>. S vylepšením Sběrač stačí jednou za tah projít.</p> },
   {
     title: 'Jak se na ně trefit', body: (
       <>
         <p>Hodíš dvěma kostkami a vybereš, která je <b>pohyb</b>. Druhá ti sama přidá energii. Příklad: padne <b>5 a 2</b> a data leží dvě pole před tebou.</p>
-        <div className="example"><span className="good"><Icon name="move" /><b>2 pole</b>skončíš na datech<Icon name="gem" /></span><span><Icon name="move" /><b>5 polí</b>data přeskočíš</span></div>
+        <div className="example"><span className="good"><Icon name="move" /><b>2 pole</b>skončíš na datech<Icon name="photo" /></span><span><Icon name="move" /><b>5 polí</b>data přeskočíš</span></div>
         <p>Leží-li data o jedno pole dál, <b>přetaktuj</b>: za {RULES.clock} energie ujdeš o pole víc. Tlačítka dole ti vždy napíšou, kde skončíš.</p>
       </>
     ),

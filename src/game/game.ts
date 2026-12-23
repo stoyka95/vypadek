@@ -13,7 +13,7 @@ import { recorder } from './recorder';
 import { setSound, sfx, startAudio } from './audio';
 
 export interface LogLine { id: number; player: number | null; text: string; tone?: 'good' | 'bad' | 'ai'; /** Čí tah to byl a v kolikátém kole; podle toho se záznam skládá do skupin. */ turn?: { player: number; round: number } }
-export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean; follow: boolean; graphics: Graphics }
+export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean; follow: boolean; graphics: Graphics; /** Situace, které už hráči vysvětlila první rada. */ seen: string[] }
 const SAVE = 'vypadek.save.v3', SETTINGS = 'vypadek.settings.v1';
 
 const store = {
@@ -32,7 +32,12 @@ function readSave(): Save | null {
 
 const prefersReduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Kolikrát rychleji než člověk hrají boti: celý tah má být do tří sekund. */
+const BOT_PACE = 2.8;
+
 class Game {
+  /** Co se hráčům stalo během cizích tahů; ukáže se jim, až budou na tahu. */
+  meanwhile: string[][] = [];
   session: Session | null = null;
   /** Stav, který vidí hráč: za `session` se zpožďuje, dokud běží animace. */
   view: GameState | null = null;
@@ -51,7 +56,7 @@ class Game {
   private turn: { player: number; round: number } | undefined;
   get shownLog(): LogLine[] { return this.revealed === Infinity ? this.log : this.log.filter(l => l.id <= this.revealed); }
   private marks: Marks = { steps: [], rounds: [], undone: [] };
-  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, advisor: true, follow: true, graphics: 'auto', ...store.get<Partial<Settings>>(SETTINGS) };
+  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, advisor: true, follow: true, graphics: 'auto', seen: [], ...store.get<Partial<Settings>>(SETTINGS) };
   /** Vyhlášení směny čekající na potvrzení. */
   ceremony: Extract<GameEvent, { e: 'shiftEnded' }> | null = null;
   private ceremonyDone: (() => void) | null = null;
@@ -110,7 +115,7 @@ class Game {
     this.board.follow = this.settings.follow;
     // Tahy botů běží svižněji, ať se na ně nečeká půl hry.
     const s = this.session?.state, bot = !!s && s.players[s.current].control !== 'human';
-    this.board.speed = this.settings.speed * (bot ? 1.6 : 1);
+    this.board.speed = this.settings.speed * (bot ? BOT_PACE : 1);
   }
   set(p: Partial<Settings>) {
     this.settings = { ...this.settings, ...p };
@@ -142,6 +147,7 @@ class Game {
     this.idleFrom = this.alive = Date.now(); this.lastAnim = 0;
     startAudio();
     setSound(this.settings.sound);
+    this.meanwhile = [];
     this.run++;
     Object.assign(this, { session, view: session.state, log, marks, busy: false, rolling: null, rolls: 0, tumbling: false, revealed: Infinity, paused: false, skipping: false, ceremony: null, ceremonyDone: null, toast: null, waiting: [], found: null, brief: null });
     if (this.board) { this.board.paused = false; this.board.skipping = false; this.board.sync(session.state, true); this.board.resetView(); }
@@ -192,6 +198,7 @@ class Game {
     recorder.add({ k: 'cmd', t: recorder.now(), wait: began - this.idleFrom, anim: this.lastAnim, player: was.current, phase: was.phase, c, ev: events });
     if (c.t === 'endTurn') recorder.keep();
     this.lastCmd = c.t; this.alive = began;
+    if (c.t === 'rollDice') this.meanwhile[was.current] = [];
     const before = this.lid, newRound = session.rounds !== this.session.rounds;
     this.session = session;
     this.busy = true;
@@ -211,6 +218,7 @@ class Game {
       if (rolled) { this.rolling = e.dice; this.rolls++; this.tumbling = !this.skipping; this.emit(); }
       if (e.e === 'turnStarted') { this.rolling = null; this.view = session.state; this.showBanner(e.player); this.emit(); }
       this.cheer(e, session.state);
+      this.gossip(e, session.state, was);
       // Chyba v animaci nesmí zastavit partii: zapíše se a hraje se dál.
       try { await this.board?.play(e); } catch (x) { recorder.add({ k: 'error', t: recorder.now(), what: `animace ${e.e}: ${x}`, stack: (x as Error)?.stack }); }
       // Na pomalém počítači může jediný dlouhý snímek spolknout celou animaci; kostky se ale musí vždycky zakutálet.
@@ -234,7 +242,8 @@ class Game {
     const humans = this.session!.state.players.some(p => p.control === 'human');
     this.endSkip();
     this.ceremony = e;
-    this.view = { ...this.session!.state, shift: e.shift };
+    // Pod vyhlášením zůstává stará směna, jen s novými body: další případ se nesmí prozradit předem.
+    if (this.view) this.view = { ...this.view, players: this.view.players.map((p, i) => ({ ...p, score: this.session!.state.players[i].score })) };
     this.emit();
     sfx.win();
     await new Promise<void>(done => { this.ceremonyDone = done; if (!humans) setTimeout(done, 4000 / this.settings.speed); });
@@ -270,10 +279,22 @@ class Game {
     if (e.e === 'uploaded' && e.points) this.say2(`+${e.points}`, `${n} nahrává data${e.sets ? ', úplná sbírka!' : ''}`, '#63d2ff');
     if (e.e === 'contractDone') this.say2('Zakázka splněna', `${n}: ${CONTRACT[e.id].title} (+${CONTRACT[e.id].points})`, '#6dffb0');
     if (e.e === 'missionDone') this.say2(`Případ vyřešen: ${MISSION[e.id].title}`, `${n} bere ${MISSION[e.id].points} bodů. ${MISSION[e.id].end}`, '#ffd36a', 5500);
-    if (e.e === 'duelFought') this.say2(`Duel ${e.rolls[0]} : ${e.rolls[1]}`, e.won ? `${n} vítězí nad: ${s.players[e.rival].name}` : `${s.players[e.rival].name} se ubránil`, '#ff8a6a');
-    if (e.e === 'forecast') this.say2('Předpověď', `Od kola ${(this.session?.state ?? s).round + 1}: ${EVENTS[e.id].name}. ${EVENTS[e.id].desc}`, EVENTS[e.id].color);
-    if (e.e === 'stationEvent') this.say2(EVENTS[e.id].name, `${EVENTS[e.id].desc} Platí 2 kola.`, EVENTS[e.id].color);
+    if (e.e === 'duelFought') this.say2(`Duel ${e.rolls[0]} : ${e.rolls[1]}`, `Vítězí ${s.players[e.won ? e.player : e.rival].name}`, '#ffd36a');
     if (e.e === 'shiftStarted') this.say2(e.shift === SHIFTS ? 'Poslední směna' : `Směna ${e.shift}`, e.shift === SHIFTS ? 'Nahraná data mají hodnotu 150 %.' : 'Šachty se znovu zamkly.', '#ffc24a', 4200);
+  }
+  /** Zapíše každému člověku, co mu cizí tah vzal, dal nebo vyfoukl. */
+  private gossip(e: GameEvent, s: GameState, was: GameState) {
+    const who = was.players[was.current].name;
+    was.players.forEach((q, i) => {
+      if (q.control !== 'human' || i === was.current) return;
+      const add = (t: string) => { (this.meanwhile[i] ??= []).push(t); };
+      if (e.e === 'energy' && e.player === i && e.why === 'sabotage') add(`${e.delta} energie (${who})`);
+      if (e.e === 'boost' && e.player === i && e.delta < 0) add(`pohyb ${e.delta} (${who})`);
+      if (e.e === 'tollPaid' && e.owner === i) add(`mýtné +1 (${who})`);
+      if (e.e === 'swapped' && e.other === i) add(`${who} si s tebou mění místo`);
+      if (e.e === 'duelFought' && e.rival === i) add(e.won ? `${who} vyhrává duel${e.stolen ? ` a bere ti data: ${e.stolen}` : ''}` : `duel s hráčem ${who} je tvůj`);
+      if (e.e === 'missionDone') add(`případ má ${s.players[e.player].name}`);
+    });
   }
   private endSkip() { if (!this.skipping) return; this.skipping = false; if (this.board) this.board.skipping = false; }
 
@@ -283,7 +304,7 @@ class Game {
     const who = s.players[s.current].control;
     this.applySettings();
     if (who === 'human') { this.endSkip(); this.emit(); return; }
-    const think = s.phase === 'roll' ? 350 : s.phase === 'assign' || s.phase === 'branch' ? 650 : s.phase === 'terminal' ? 900 : 300;
+    const think = s.phase === 'roll' ? 300 : s.phase === 'assign' || s.phase === 'branch' ? 700 : s.phase === 'terminal' ? 900 : 200;
     if (this.board) await this.board.sleep(think); else await new Promise(r => setTimeout(r, 0));
     // Při přeskakování necháme prohlížeč aspoň jednou vykreslit.
     if (this.skipping) await new Promise(r => setTimeout(r, 0));
@@ -322,6 +343,7 @@ class Game {
     this.idleFrom = this.alive = Date.now(); this.lastAnim = 0;
     sfx.relay();
     this.session = x;
+    this.meanwhile = [];
     this.view = x.state;
     this.rolling = null; this.tumbling = false; this.revealed = Infinity;
     this.board?.sync(x.state);

@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { KINDS, kindOfZone } from '../engine/content';
 import { MAP, NODES } from '../engine/map';
 import type { FieldType, MapNode } from '../engine/types';
+import { bake, Crowd } from './bake';
 import { decorate, drawSigns, type Moving } from './decor';
-import { abyss, floorMaterial, flow, ribbon, shared, WAVES, type Wave } from './ground';
+import { abyss, floorMaterial, flow, ribbon, seeThrough, shared, WAVES, type Wave } from './ground';
 import { at, HALLS, LANDINGS, RAMPS, TRAY_AT, TURN, type Slab } from './plan';
-import { arrowShape, beam, boltShape, canvasTexture, cut, dataItem, dark, gearShape, ghost, halo, keep, lit, mesh, metal, neon, pale, V } from './kit';
+import { arrowShape, beam, blob, boltShape, canvasTexture, cut, dataItem, dark, gearShape, ghost, halo, keep, lit, mesh, metal, neon, pale, V } from './kit';
 import { C, colorOf, seeded } from './theme';
 
 /** Horní hrana pole nad podlahou. */
@@ -17,12 +18,25 @@ export const TRAY = V(TRAY_AT[0], 0.7, TRAY_AT[1]);
 const DIM = 0.42;
 const routeColor = (n: MapNode) => (n.route === 'archive' ? KINDS[kindOfZone(n.zone)].color : n.route === 'shaft' ? C.gold : C.phosphor);
 
-interface Pad { group: THREE.Group; type: FieldType; rim: THREE.MeshBasicMaterial; base: THREE.Color; icon: THREE.Object3D | null; kind: 'spin' | 'sway' | 'swing' | 'still'; y: number; flash: number }
+type Motion = 'sway' | 'swing' | 'still';
+interface Pad { type: FieldType; look: string; flash: number; glow: number; angle: number }
+/** Vzor pole: jednou postavený tvar, který se pak kreslí na všech polích toho druhu. */
+interface Model { crowd: Crowd; kind: Motion; y: number; tilt: number; scale: number }
+/** Klidový jas polí. Nejvíc svítí to, kvůli čemu se hraje: data, trezory a Jádro. */
+const GLOW: Record<FieldType, number> = { fragment: 1.12, vault: 1.12, core: 1, start: 0.8, junction: 0.8, dock: 0.7, tube: 0.72, terminal: 0.7, power: 0.62, interference: 0.66, corridor: 0.6 };
 /** Poloměr, počet stran a natočení desky: každý druh pole má jiný tvar. */
 const SIZE: Record<FieldType, [number, number, number]> = {
   corridor: [0.36, 24, 0], power: [0.66, 32, 0], terminal: [0.78, 4, Math.PI / 4], fragment: [0.86, 4, 0], interference: [0.72, 6, 0], dock: [0.76, 6, 0], vault: [0.82, 8, Math.PI / 8],
   tube: [0.64, 32, 0], junction: [0.98, 8, Math.PI / 8], start: [1.75, 40, 0], core: [2.3, 48, 0],
 };
+
+const BASE = new THREE.Matrix4(), ICON = new THREE.Matrix4(), SPOT = new THREE.Object3D();
+let shadeWall: THREE.MeshBasicMaterial | null = null;
+/** Stín u paty zdi: od zdi do sálu mizí. */
+const corner = () => (shadeWall ??= Object.assign(new THREE.MeshBasicMaterial({
+  color: '#000000', transparent: true, opacity: 0.8, depthWrite: false,
+  map: canvasTexture(4, 64, c => { const g = c.createLinearGradient(0, 0, 0, 64); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 4, 64); }),
+}), { userData: { key: 'corner' } }));
 
 /** Celá nehybná stanice a její klidový pohyb. */
 export class World {
@@ -32,6 +46,10 @@ export class World {
   surge = 0;
   private waves: Wave[] = [];
   private pads = new Map<string, Pad>();
+  private models = new Map<string, Model>();
+  private stale = true;
+  /** Pole, mezi kterými hráč právě vybírá; ostatní ztlumí. */
+  focus: Set<string> | null = null;
   private signs = new THREE.Group();
   private gates = new Map<string, { bars: THREE.Group; road: THREE.ShaderMaterial; lock: THREE.Object3D }>();
   private orb!: THREE.ShaderMaterial;
@@ -52,6 +70,12 @@ export class World {
     this.root.add(this.hall);
     this.deck(); this.core(); this.roads();
     this.moving = decorate(this.hall, r);
+    for (const n of MAP.nodes) if (n.type === 'tube') this.glass(n, colorOf(n, n.type));
+    for (const x of this.moving.spin) bake(x.o);
+    for (const x of this.rings) bake(x);
+    for (const d of this.doors) d.leaves.forEach(l => bake(l));
+    bake(this.root, [...this.rings, ...this.doors.flatMap(d => d.leaves), ...this.moving.spin.map(x => x.o), ...this.moving.bob.map(x => x.o), ...[...this.gates.values()].flatMap(g => [g.bars, g.lock])]);
+    for (const g of this.gates.values()) { bake(g.bars); bake(g.lock); }
     for (const n of MAP.nodes) this.setPad(n.id, n.type);
     this.root.add(this.signs);
     this.letters();
@@ -61,10 +85,11 @@ export class World {
   private deck() {
     const put = (...x: THREE.Object3D[]) => this.hall.add(...x);
     const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+    const live = <T extends THREE.Material>(m: T): T => { m.userData.live = true; return m; };
     /** Deska s obrubou nahoře a tryskami vespod. */
-    const floor = (s: Slab, col: string, base: string, thick: number, lamp?: { value: number }): THREE.MeshBasicMaterial => {
-      const w = s.u1 - s.u0, d = s.v1 - s.v0, x = (s.u0 + s.u1) / 2, z = (s.v0 + s.v1) / 2, edge = neon(col, 1.2), under = neon(col, 0.4);
-      put(mesh(box(w, thick, d), floorMaterial(col, base, lamp), x, s.h - thick / 2, z));
+    const floor = (s: Slab, col: string, base: string, thick: number, lamp?: { value: number }, look = 0): THREE.MeshBasicMaterial => {
+      const w = s.u1 - s.u0, d = s.v1 - s.v0, x = (s.u0 + s.u1) / 2, z = (s.v0 + s.v1) / 2, edge = lamp ? live(neon(col, 1.2)) : neon(col, 1.2), under = neon(col, 0.4);
+      put(mesh(box(w, thick, d), floorMaterial(col, base, lamp, look), x, s.h - thick / 2, z));
       for (const q of [-1, 1]) {
         put(mesh(box(w + 0.1, 0.09, 0.09), edge, x, s.h + 0.02, z + (q * d) / 2, false), mesh(box(0.09, 0.09, d + 0.1), edge, x + (q * w) / 2, s.h + 0.02, z, false));
         put(mesh(box(w, 0.05, 0.05), under, x, s.h - thick, z + (q * d) / 2, false), mesh(box(0.05, 0.05, d), under, x + (q * w) / 2, s.h - thick, z, false));
@@ -83,7 +108,7 @@ export class World {
     }
     HALLS.forEach((s, i) => {
       const col = KINDS[i].color, lamp = { value: DIM }, deep = new THREE.Color('#0a151d').lerp(new THREE.Color(col), 0.1);
-      const edge = floor(s, col, `#${deep.getHexString()}`, 0.6, lamp), glow = [edge], soft = neon(col, 1.1), warm = neon(i === 0 ? '#ffd9a0' : col, 1);
+      const edge = floor(s, col, `#${deep.getHexString()}`, 0.6, lamp, i + 1), glow = [edge], soft = seeThrough(live(neon(col, 1.1))), warm = seeThrough(live(neon(i === 0 ? '#ffd9a0' : col, 1))), post = seeThrough(metal.clone());
       glow.push(soft, warm);
       // Barevné pruhy pod cestami: chodba, šachta, archiv.
       const strip = (side: number, color: string, opacity: number, width: number) => {
@@ -93,13 +118,14 @@ export class World {
       };
       strip(1, C.phosphor, 0.1, 1.7); strip(-1, col, 0.16, 1.7); strip(0, C.gold, 0.07, 1.1);
       // Zadní stěny: nižší panely se sloupy, okny a světelnou lištou. Přední strany zůstávají otevřené, aby bylo vidět dovnitř.
-      const wall = lit('#142430', 0, { roughness: 0.4, metalness: 0.65 }), tall = 1.35;
+      const wall = seeThrough(lit('#142430', 0, { roughness: 0.4, metalness: 0.65 })), tall = 1.35;
       const side = (axis: 'u' | 'v', from: number, to: number) => {
         const len = to - from, mid = (from + to) / 2, g = new THREE.Group();
         g.add(mesh(box(len, tall, 0.18), wall, 0, tall / 2, 0), mesh(box(len, 0.08, 0.24), soft, 0, tall + 0.04, 0, false), mesh(box(len, 0.05, 0.22), soft, 0, 0.1, 0, false));
+        { const o = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.5).rotateX(-Math.PI / 2), corner()); o.position.set(0, 0.02, 0.8); o.renderOrder = -0.5; g.add(o); }
         const n = Math.max(1, Math.round(len / 1.5));
-        for (let k = 0; k <= n; k++) g.add(mesh(box(0.2, tall + 0.2, 0.34), metal, -len / 2 + (len * k) / n, (tall + 0.2) / 2, 0));
-        for (let k = 0; k < n; k++) { const c = -len / 2 + (len * (k + 0.5)) / n; g.add(mesh(box((len / n) * 0.56, 0.34, 0.2), k % 3 === 1 ? metal : warm, c, 0.82, 0.01, false), mesh(box((len / n) * 0.56, 0.05, 0.21), soft, c, 0.42, 0.01, false)); }
+        for (let k = 0; k <= n; k++) g.add(mesh(box(0.2, tall + 0.2, 0.34), post, -len / 2 + (len * k) / n, (tall + 0.2) / 2, 0));
+        for (let k = 0; k < n; k++) { const c = -len / 2 + (len * (k + 0.5)) / n; g.add(mesh(box((len / n) * 0.56, 0.34, 0.2), k % 3 === 1 ? post : warm, c, 0.82, 0.01, false), mesh(box((len / n) * 0.56, 0.05, 0.21), soft, c, 0.42, 0.01, false)); }
         if (axis === 'u') { g.position.set(s.u0, s.h, mid); g.rotation.y = Math.PI / 2; } else g.position.set(mid, s.h, s.v0);
         put(g);
       };
@@ -110,11 +136,11 @@ export class World {
       for (const [u, v] of s.doors) {
         const g = new THREE.Group(), leaves: THREE.Object3D[] = [];
         for (const q of [-1, 1]) {
-          g.add(mesh(box(0.3, 1.45, 0.42), metal, q * 1.05, 0.72, 0), mesh(box(0.08, 1.3, 0.46), soft, q * 0.9, 0.7, 0, false));
+          g.add(mesh(box(0.3, 1.45, 0.42), post, q * 1.05, 0.72, 0), mesh(box(0.08, 1.3, 0.46), soft, q * 0.9, 0.7, 0, false));
           const leaf = new THREE.Group(); leaf.add(mesh(box(0.85, 1.2, 0.08), ghost(col, 0.22), q * 0.43, 0.62, 0, false), mesh(box(0.05, 1.2, 0.1), soft, q * 0.03, 0.62, 0, false));
           leaf.position.x = 0; leaves.push(leaf); g.add(leaf);
         }
-        g.add(mesh(box(2.5, 0.24, 0.46), metal, 0, 1.5, 0), mesh(box(1.7, 0.09, 0.5), soft, 0, 1.5, 0, false));
+        g.add(mesh(box(2.5, 0.24, 0.46), post, 0, 1.5, 0), mesh(box(1.7, 0.09, 0.5), soft, 0, 1.5, 0, false));
         g.position.set(u, s.h, v); if (s.along === 'u') g.rotation.y = Math.PI / 2;
         put(g);
         const [x, z] = at(u, v);
@@ -215,27 +241,31 @@ export class World {
   setPad(id: string, type: FieldType) {
     const old = this.pads.get(id);
     if (old?.type === type) return;
-    if (old) this.root.remove(old.group);
-    const n = NODES[id], col = colorOf(n, type), [r, sides, yaw] = SIZE[type], g = new THREE.Group(), quiet = type === 'corridor';
-    const rim = neon(col, quiet ? 0.8 : type === 'interference' ? 1.5 : 1.35);
+    const n = NODES[id], col = colorOf(n, type), look = type === 'junction' ? id : `${type}${col}`;
+    if (!this.models.has(look)) this.models.set(look, this.model(n, type, col));
+    this.pads.set(id, { type, look, flash: 0, glow: GLOW[type], angle: 0 });
+    this.stale = true;
+  }
+  private model(n: MapNode, type: FieldType, col: string): Model {
+    const [r, sides, yaw] = SIZE[type], g = new THREE.Group(), quiet = type === 'corridor', rim = neon(col, quiet ? 0.8 : type === 'interference' ? 1.5 : 1.35);
     if (type !== 'core') {
       const spin = new THREE.Group();
       spin.rotation.y = yaw;
       spin.add(
-        mesh(keep(`b${type}`, () => new THREE.CylinderGeometry(r, r * 1.1, TOP - 0.04, sides)), quiet ? metal : dark, 0, (TOP - 0.04) / 2, 0),
+        mesh(keep(`b${type}`, () => new THREE.CylinderGeometry(r, r * 1.1, TOP - 0.04, sides)), quiet ? metal.clone() : dark.clone(), 0, (TOP - 0.04) / 2, 0),
         mesh(keep(`f${type}`, () => new THREE.CircleGeometry(r * 0.93, sides).rotateX(-Math.PI / 2).rotateY(Math.PI / 2)), ghost(col, quiet ? 0.16 : type === 'fragment' || type === 'vault' ? 0.34 : type === 'junction' || type === 'start' ? 0.07 : 0.22), 0, TOP - 0.03, 0, false),
         mesh(keep(`t${type}`, () => new THREE.TorusGeometry(r * 0.97, 0.05, 6, sides).rotateX(Math.PI / 2).rotateY(Math.PI / 2)), rim, 0, TOP - 0.04, 0, false),
       );
-      g.add(spin);
+      g.add(spin, blob(r * 1.75));
     }
-    const pad: Pad = { group: g, type, rim, base: rim.color.clone(), icon: null, kind: 'still', y: 0, flash: 0 };
-    this.icon(pad, n, type, col);
-    g.position.set(n.x, n.h, n.y);
-    this.root.add(g);
-    this.pads.set(id, pad);
+    const m: Omit<Model, 'crowd'> & { group: THREE.Group; icon: THREE.Object3D | null } = { group: g, icon: null, kind: 'still', y: 0, tilt: 0, scale: 1 };
+    this.icon(m, n, type, col);
+    const crowd = new Crowd(g, m.icon, rim);
+    this.root.add(crowd.root);
+    return { crowd, kind: m.kind, y: m.y, tilt: m.tilt, scale: m.scale };
   }
-  private icon(pad: Pad, n: MapNode, type: FieldType, col: string) {
-    const g = new THREE.Group(), add = (y: number, kind: Pad['kind'], tilt = -0.62) => { g.position.y = pad.y = y; g.rotation.x = tilt; pad.icon = g; pad.kind = kind; pad.group.add(g); };
+  private icon(pad: Omit<Model, 'crowd'> & { group: THREE.Group; icon: THREE.Object3D | null }, n: MapNode, type: FieldType, col: string) {
+    const g = new THREE.Group(), add = (y: number, kind: Motion, tilt = -0.62) => { pad.y = y; pad.tilt = tilt; pad.scale = g.scale.x; pad.icon = g; pad.kind = kind; pad.group.add(g); };
     switch (type) {
       case 'power': g.add(mesh(keep('bolt', () => cut(boltShape, 0.16)), lit(col, 0.85))); g.scale.setScalar(0.82); add(0.86, 'still'); break;
       case 'fragment': g.add(dataItem(kindOfZone(n.zone), 1.12)); pad.group.add(beam(col, 0.42, 0.5, 2.6, 0.3)); add(1.14, 'swing', -0.3); break;
@@ -257,7 +287,7 @@ export class World {
       case 'tube': {
         for (const [k, s] of [[0, 1], [1, 0.8], [2, 0.6]]) { const t = mesh(keep('lip', () => new THREE.TorusGeometry(0.46, 0.055, 8, 32).rotateX(Math.PI / 2)), neon(col, 1.4), 0, k * 0.3, 0, false); t.scale.setScalar(s); g.add(t); }
         const up = mesh(keep('up', () => cut(arrowShape, 0.12, 0.03)), lit('#ffffff', 0.7), 0, 0.5, 0); up.scale.setScalar(0.62); g.add(up);
-        add(0.36, 'still', -0.2); this.glass(n, col); break;
+        add(0.36, 'still', -0.2); break;
       }
       case 'junction': for (const id of n.next) {
         const m = NODES[id], a = mesh(keep('arrow', () => cut(arrowShape, 0.1, 0.03).rotateX(-Math.PI / 2)), lit(routeColor(m), 0.9)), d = Math.atan2(m.x - n.x, m.y - n.y);
@@ -319,12 +349,29 @@ export class World {
     this.rings.forEach((r, i) => { r.rotation.x += dt * (0.35 + i * 0.12) * fast; r.rotation.y += dt * (0.5 - i * 0.2) * fast; });
     for (const s of this.moving.spin) s.o.rotation[s.axis] += dt * s.v * q;
     for (const b of this.moving.bob) b.o.position.y = b.y + (calm ? 0 : Math.sin(t * 1.1 + b.p) * b.a);
-    for (const [id, p] of this.pads) {
-      p.flash = Math.max(0, p.flash - dt * 1.4);
-      p.rim.color.copy(p.base).multiplyScalar((0.35 + 0.65 * this.power) * (1 + p.flash * 2.5));
-      if (p.icon && p.kind === 'spin') { p.icon.rotation.y += dt * 0.7 * q; if (!calm) p.icon.position.y = p.y + Math.sin(t * 1.2 + NODES[id].x) * 0.07; }
-      if (p.icon && p.kind === 'swing') { p.icon.rotation.y = calm ? 0 : Math.sin(t * 0.9 + NODES[id].x) * 0.5; if (!calm) p.icon.position.y = p.y + Math.sin(t * 1.4 + NODES[id].y) * 0.08; }
-      if (p.icon && p.kind === 'sway') p.icon.rotation.z += dt * 0.3 * q;
+    this.place(dt, t, calm);
+  }
+  private place(dt: number, t: number, calm: boolean) {
+    if (this.stale) {
+      this.stale = false;
+      for (const [look, m] of this.models) m.crowd.size([...this.pads.values()].filter(p => p.look === look).length);
     }
+    const next = new Map<string, number>(), k = 1 - Math.exp(-dt * 6);
+    for (const [id, p] of this.pads) {
+      const m = this.models.get(p.look)!, n = NODES[id], i = next.get(p.look) ?? 0;
+      next.set(p.look, i + 1);
+      p.flash = Math.max(0, p.flash - dt * 1.4);
+      const want = this.focus ? (this.focus.has(id) ? 1.25 : GLOW[p.type] * 0.5) : GLOW[p.type];
+      p.glow += (want - p.glow) * k;
+      if (m.kind === 'sway') p.angle += dt * 0.3 * (calm ? 0.2 : 1);
+      const swing = m.kind === 'swing' && !calm;
+      BASE.makeTranslation(n.x, n.h, n.y);
+      SPOT.position.set(0, m.y + (swing ? Math.sin(t * 1.4 + n.y) * 0.08 : 0) + (calm ? 0 : p.flash * 0.25), 0);
+      SPOT.rotation.set(m.tilt, swing ? Math.sin(t * 0.9 + n.x) * 0.5 : 0, p.angle);
+      SPOT.scale.setScalar(m.scale * (1 + p.flash * 0.25));
+      SPOT.updateMatrix();
+      m.crowd.put(i, BASE, ICON.multiplyMatrices(BASE, SPOT.matrix), p.glow * (0.35 + 0.65 * this.power), p.flash);
+    }
+    for (const m of this.models.values()) m.crowd.done();
   }
 }

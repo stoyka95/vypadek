@@ -6,6 +6,7 @@ import { NODES, SHAFTS } from '../engine/map';
 import type { Command, GameState, ModuleId } from '../engine/types';
 import { game, useGame } from '../game/game';
 import { branchChoices, choose } from './App';
+import { useFirst } from './Coach';
 import { landing, landingVia, same, useAdvice, type Advice } from './advice';
 import { Icon, KIND_ICON } from './Icon';
 import { kindOfZone } from '../engine/content';
@@ -17,7 +18,7 @@ import { fieldAt, fields, kindAt, plural, reach, MODULE_SHORT, ROUTE, solo } fro
  * Ovládací pult: pruh s cílem, co teď dělat, kostky s volbami a karty.
  * Má stálou výšku a každá část svoje stálé místo, aby tlačítka neujížděla pod rukou.
  */
-export function Console({ board, onHeight }: { board: Board | null; onHeight: (h: number) => void }) {
+export function Console({ board, small, onHeight }: { board: Board | null; small: boolean; onHeight: (h: number) => void }) {
   const g = useGame();
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -32,7 +33,7 @@ export function Console({ board, onHeight }: { board: Board | null; onHeight: (h
     <section className="console panel" ref={ref} data-testid="console" data-phase={phase} data-player={s.current} style={{ ['--pc' as string]: PLAYER_COLORS[s.current] }} aria-label="Ovládací pult">
       <Rail s={s} />
       <div className="console-in">
-        <Now s={s} advice={advice} />
+        <Now s={s} advice={advice} small={small} />
         <Play s={s} board={board} advice={advice} />
         <Hand s={s} advice={advice?.command} />
       </div>
@@ -57,7 +58,7 @@ function todo(s: GameState): { step: number; title: string; text: string } {
     case 'terminal': return { step: 2, title: 'Odpověz terminálu', text: 'Přečti si záznam a vyber odpověď A, nebo B.' };
     case 'interference': return { step: 2, title: 'Vyřeš rušení', text: 'Zaplať opravu, nebo příští tah zůstaneš stát.' };
     case 'vault': return { step: 2, title: 'Otevřeš trezor?', text: 'Jsou v něm 2 data. Kdo ho otevře dřív, ten je má.' };
-    case 'duel': return { step: 2, title: 'Potkáváš soupeře', text: `Na stejném poli stojí ${s.players[s.duel!].name}. Chceš duel kostek?` };
+    case 'duel': return { step: 2, title: `Potkáváš: ${s.players[s.duel!].name}`, text: 'Stojíte na stejném poli. Chceš duel kostek?' };
     default: {
       const type = fieldType(s, p.node);
       if (type === 'core') return { step: 3, title: 'Ukonči tah', text: 'Jsi v Jádru, data jsou nahraná. Příští tah začínáš zase na startu.' };
@@ -67,9 +68,9 @@ function todo(s: GameState): { step: number; title: string; text: string } {
   }
 }
 /** Kdo je na tahu, v jakém kroku a co má teď udělat. */
-function Now({ s, advice }: { s: GameState; advice: Advice | null }) {
-  const g = useGame(), p = s.players[s.current], human = p.control === 'human';
-  const t = todo(s);
+function Now({ s, advice, small }: { s: GameState; advice: Advice | null; small: boolean }) {
+  const g = useGame(), first = useFirst(s), p = s.players[s.current], human = p.control === 'human';
+  const t = todo(s), news = human && s.phase === 'roll' ? g.meanwhile[s.current] ?? [] : [];
   const until = (() => { for (let i = 1; i <= s.players.length; i++) if (s.players[(s.current + i) % s.players.length].control === 'human') return i; return 0; })();
   return (
     <div className="todo">
@@ -80,7 +81,9 @@ function Now({ s, advice }: { s: GameState; advice: Advice | null }) {
       <div className="task" aria-live="polite">
         <h2>{human ? t.title : `Hraje ${p.name}`}</h2>
         {human ? <p className="hint">{t.text}</p> : <p className="hint">{!until ? 'Sleduj plán.' : until === 1 ? (solo(s) ? 'Hned potom hraješ ty.' : 'Hned potom hraje člověk.') : `Na řadu ${solo(s) ? 'přijdeš' : 'přijde člověk'} za ${until} tahy.`}</p>}
-        {advice && g.canAct && <p className="advice" data-testid="advice"><b>Rádce</b> {advice.text}</p>}
+        {news.length > 0 && <p className="news" data-testid="news"><b>Mezitím</b> {news.slice(-3).join('; ')}.</p>}
+        {small && first && <p className="advice" data-testid="coach"><b>{first.title}</b> {first.text}</p>}
+        {advice && g.canAct && !(news.length > 1) && !(small && first) && <p className="advice" data-testid="advice"><b>Rádce</b> {advice.text}</p>}
       </div>
     </div>
   );
@@ -88,7 +91,7 @@ function Now({ s, advice }: { s: GameState; advice: Advice | null }) {
 
 const tip = (a: Advice | null, c: Command) => (same(a?.command, c) ? ' advised' : '');
 
-/** Kostky, které drží na místě celý tah, a vedle nich volby pro právě probíhající krok. */
+/** Hozená čísla (samotné kostky se kutálejí na plánu) a vedle nich volby pro právě probíhající krok. */
 function Play({ s, board, advice }: { s: GameState; board: Board | null; advice: Advice | null }) {
   const g = useGame();
   const p = s.players[s.current], human = p.control === 'human', dice = g.rolling ?? s.dice;
@@ -124,7 +127,7 @@ function Play({ s, board, advice }: { s: GameState; board: Board | null; advice:
           <div key={i} className="die-place">
             <span className={`die${drag?.die === i ? ' dragging' : ''}`} data-testid={`die-${i}`} data-value={dice?.[i]} {...dieProps(i)} title={live ? 'Kostku jde i přetáhnout' : undefined}
               style={drag?.die === i ? { transform: `translate(${drag.x}px, ${drag.y}px)` } : undefined}>
-              {dice ? <Cube key={g.rolls} value={dice[i]} tumble={g.tumbling} speed={g.settings.speed} /> : <span className="cube-empty" aria-hidden="true" />}
+              {dice && !g.tumbling ? <span key={g.rolls} className="digit">{dice[i]}</span> : <span className="digit none" aria-hidden="true" />}
             </span>
             <small>{rollLabel(i)}</small>
           </div>
@@ -210,7 +213,7 @@ function Actions({ s, advice, dice, show }: { s: GameState; advice: Advice | nul
     );
     case 'duel': { const q = s.players[s.duel!]; return (
       <div className="opts">
-        <button className={`btn choice${tip(advice, { t: 'duel', go: true })}`} data-key="1" data-testid="duel-go" onClick={() => game.act({ t: 'duel', go: true })}><b><Icon name="swords" />Vyzvat na duel</b><span>Vyšší hod vyhrává, při remíze {q.modules.includes('shield') && !p.modules.includes('shield') ? 'soupeř' : 'ty'}</span><span className="lands">Výhra: {RULES.duel} bodů a {load(q) ? 'jeho data' : 'až 2 energie'}. Prohra: až 2 energie pryč</span></button>
+        <button className={`btn choice${tip(advice, { t: 'duel', go: true })}`} data-key="1" data-testid="duel-go" onClick={() => game.act({ t: 'duel', go: true })}><b><Icon name="swords" />Vyzvat na duel</b><span>Vyšší hod vyhrává, při remíze {q.modules.includes('shield') && !p.modules.includes('shield') ? 'soupeř' : 'ty'}</span><span className="lands">Výhra: {RULES.duel} bodů a {load(q) ? `data (${q.name} veze ${load(q)})` : 'až 2 energie'}. Prohra: až 2 energie pryč</span></button>
         <button className={`btn choice${tip(advice, { t: 'duel', go: false })}`} data-key="2" data-testid="duel-no" onClick={() => game.act({ t: 'duel', go: false })}><b><Icon name="move" />Nechat být</b><span>Nic se nestane</span></button>
       </div>
     ); }
@@ -234,16 +237,4 @@ function Actions({ s, advice, dice, show }: { s: GameState; advice: Advice | nul
     }
     default: return null;
   }
-}
-
-const FACE: Record<number, string> = { 1: 'rotateY(0deg)', 2: 'rotateY(-90deg)', 3: 'rotateY(180deg)', 4: 'rotateY(90deg)', 5: 'rotateX(-90deg)', 6: 'rotateX(90deg)' };
-/** Kostka. Kutálí se jen s `tumble`, jinak leží; klíčem je pořadí hodu, takže každý hod je jedno zakutálení. */
-export function Cube({ value, tumble, speed }: { value: number; tumble: boolean; speed: number }) {
-  return (
-    <span className="cube-scene" aria-hidden="true">
-      <span className={tumble ? 'cube-tumble' : 'cube-rest'} style={tumble ? { animationDuration: `${0.86 / speed}s` } : undefined}><span className="cube" style={{ transform: `rotateX(-16deg) rotateY(20deg) ${FACE[value]}` }}>
-        {[1, 2, 3, 4, 5, 6].map(n => <span key={n} className={`face f${n}${n === value ? ' on' : ''}`}>{n}</span>)}
-      </span></span>
-    </span>
-  );
 }
