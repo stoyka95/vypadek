@@ -68,4 +68,4 @@ Po každé fázi: `npm test`, typová kontrola, e2e, snímky v prohlížeči, co
 - [x] Simulace botů: cíle z tabulky nahoře (čísla v [balance.md](balance.md))
 - [x] Celá partie v prohlížeči na počítači, mobilu i tabletu
 - [x] README, docs/design.md a docs/balance.md odpovídají hře
-- [ ] Push a zelená kontrola na GitHubu
+- [x] Push a zelená kontrola na GitHubu
