@@ -158,7 +158,26 @@ export class Stage {
     this.composer.setSize(this.w, this.h);
     this.bloom.setSize((this.w * ratio) / 2, (this.h * ratio) / 2);
   }
+  private queue: WebGLSync[] = [];
+  /** Má karta hotové předchozí snímky? Bez čekání by se jí hromadily ve frontě a obraz by se pak na vteřinu zastavil. */
+  ready(): boolean {
+    if (this.software) return true;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    while (this.queue.length) {
+      const s = gl.clientWaitSync(this.queue[0], 0, 0);
+      if (s === gl.TIMEOUT_EXPIRED) break;
+      gl.deleteSync(this.queue.shift()!);
+    }
+    return this.queue.length < 2;
+  }
   render(dt: number) {
+    this.draw(dt);
+    if (this.software) return;
+    this.frames++;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext, s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (s) { this.queue.push(s); gl.flush(); }
+  }
+  private draw(dt: number) {
     this.bloom.strength = 0.42 + this.glow * 0.35;
     if (this.software) {
       const gl = this.renderer.getContext(), t0 = performance.now();
@@ -178,7 +197,7 @@ export class Stage {
     if (this.fixed || this.software || document.hidden) return;
     if ((this.waited += raw) < 3) return;
     // Rozhoduje průměr za tři sekundy. Jednotlivé snímky klamou: karta jich pár přijme hned a pak se na dlouho odmlčí.
-    if (raw < 1.5) { this.span += raw; this.frames++; }
+    if (raw < 1.5) this.span += raw;
     if (this.span < 3) return;
     this.slow = this.span / this.frames > 0.028 ? this.slow + 1 : 0;
     this.span = this.frames = 0;

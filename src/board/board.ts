@@ -674,7 +674,7 @@ export class Board {
     if (this.stage) {
       this.stage.watch(real);
       // Bez grafické karty se 3D kreslí jen občas, aby hra odpovídala svižně: čím déle snímek trvá, tím delší je pauza.
-      if (!this.stage.software || now - this.drawn > this.stage.pause) { this.drawn = now; this.stage.render(raw); }
+      if (this.stage.software ? now - this.drawn > this.stage.pause : this.stage.ready()) { this.drawn = now; this.stage.render(raw); }
     }
     this.draw(raw);
     this.anchorBoxes = [];
