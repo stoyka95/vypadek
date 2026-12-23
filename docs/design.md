@@ -2,6 +2,8 @@
 
 Dec 9, 2026 · @Mykola Stoyka
 
+> Původní návrh z 9. 12. 2026, ponechaný beze změny jako zadání. Hra se od něj odchýlila: je ve 3D, hraje se na tři směny a boduje se nahrávání dat. Současná pravidla popisuje [README](../README.md), důvody a měření [balance.md](balance.md).
+
 ## Koncept
 
 Výpadek je 2D desková hra pro 2–4 hráče (hot-seat nebo proti botům) v opuštěné výzkumné stanici, kde po havárii zůstala jen nouzová energie a řídicí AI, které nelze věřit. Hráči jsou operátoři, kteří se musí probít k Jádru stanice dřív než ostatní a odnést si co nejvíc dat. Základ je kostka a cesta s rozcestími jako ve Hře života, ale každý hod je rozhodnutí, ne jen osud.

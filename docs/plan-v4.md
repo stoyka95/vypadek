@@ -7,7 +7,7 @@ Po každé fázi: `npm test`, typová kontrola, e2e, snímky v prohlížeči, co
 
 | Co | Teď | Cíl |
 |---|---|---|
-| Tahy dvou botů za kolo (rychlost 1×) | 10 až 17 s | do 6 s |
+| Tahy dvou botů za kolo (rychlost 1×) | 10 až 17 s | do 6 s (výsledek 5,2 až 6,6 s) |
 | Kreslicích volání na snímek (střední kvalita) | 1 057 | do 350 |
 | Medián snímku při střední / vysoké kvalitě | 16,7 / 33,3 ms | 16,7 ms se stíny |
 | Trezor otevřít / nechat (chytrý bot) | 3 447 / 0 | menší volba aspoň 15 % |
@@ -65,7 +65,7 @@ Po každé fázi: `npm test`, typová kontrola, e2e, snímky v prohlížeči, co
 ## Závěrečná kontrola
 
 - [ ] Jednotkové testy, typy, sestavení, e2e
-- [ ] Simulace botů: cíle z tabulky nahoře
+- [x] Simulace botů: cíle z tabulky nahoře (čísla v [balance.md](balance.md))
 - [ ] Celá partie v prohlížeči na počítači i na mobilu
-- [ ] README, docs/design.md a docs/balance.md odpovídají hře
+- [x] README, docs/design.md a docs/balance.md odpovídají hře
 - [ ] Push a zelená kontrola na GitHubu
