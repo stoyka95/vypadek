@@ -2,11 +2,13 @@ import { PLAYER_COLORS } from '../board/theme';
 import { AWARDS, CARDS, CONTRACT, EVENTS, MISSION, type CardId, type Metric } from '../engine/content';
 import { cardCommands, isLegal, load, missionStep, ranking, RULES, SHIFTS } from '../engine/engine';
 import type { Command, GameState, Player, Source } from '../engine/types';
-import { game, useGame } from '../game/game';
+import { FIND, FINDS } from '../engine/finds';
+import { game, useGame, type Turn } from '../game/game';
 import { Banner } from './Hud';
 import { recorder } from '../game/recorder';
 import { BADGES, profile } from '../game/profile';
 import { same } from './advice';
+import { FindArt } from './Finds';
 import { Icon } from './Icon';
 import { CONTROL, focus, plural, solo } from './text';
 
@@ -172,14 +174,30 @@ export function HallOfFame({ limit = 5 }: { limit?: number }) {
   );
 }
 
+/** Čím byla tahle hra jiná: nejlepší tah, nové nálezy a výsledek denní výzvy. */
+function Highlights({ s }: { s: GameState }) {
+  const { story, dailyBest } = useGame(), me = s.players.find(p => p.control === 'human');
+  const mine = story.turns.filter(t => !me || t.player === me.id), best = mine.reduce<Turn | null>((a, t) => (t.gain > (a?.gain ?? 0) ? t : a), null);
+  const name = (k: Source) => PARTS.find(x => x[0] === k)![1].toLowerCase();
+  return (
+    <div className="highlights" data-testid="highlights">
+      {best && <section style={color(best.player)}><h3>{me ? 'Tvůj nejlepší tah' : `Nejlepší tah: ${s.players[best.player].name}`}</h3><b>+{pts(best.gain)}</b><p>Kolo {best.round}: {best.why.slice(0, 3).map(([k, n]) => `${name(k)} ${pts(n)}`).join(', ')}</p></section>}
+      {me && <section><h3>Nové v albu</h3><b>{story.fresh.length}</b>{story.fresh.length ? <div className="thumbs">{story.fresh.slice(0, 4).map(id => <span key={id} title={FIND[id].title}><FindArt f={FIND[id]} /></span>)}</div> : <p>Tentokrát nic nového, celkem {profile().finds.length} z {FINDS.length}.</p>}</section>}
+      {story.daily && me && <section><h3>Denní výzva</h3><b>{pts(me.score)}</b><p>{dailyBest === null ? 'První dnešní výsledek. Zkusíš ho překonat?' : me.score > dailyBest ? `Překonáno! Předtím ${pts(dailyBest)}.` : `Dnešní nejlepší je ${pts(dailyBest)}.`}</p></section>}
+    </div>
+  );
+}
+
 export function EndScreen({ s }: { s: GameState }) {
   const rank = ranking(s), win = rank[0];
-  const again = () => game.start({ seed: (Math.random() * 2 ** 31) | 0, overseer: !!s.overseer, shiftLen: s.shiftLen, players: s.players.map(p => ({ name: p.name, control: p.control })) });
+  const again = () => (game.story.daily ? game.startDaily(s.players[0].name) : fresh());
+  const fresh = () => game.start({ seed: (Math.random() * 2 ** 31) | 0, overseer: !!s.overseer, shiftLen: s.shiftLen, players: s.players.map(p => ({ name: p.name, control: p.control, perk: p.perk ?? undefined })) });
   return (
     <div className="veil end">
       <div className="panel result" role="dialog" aria-modal="true" aria-labelledby="end-title" data-testid="end" style={color(win.id)}>
         <h2 id="end-title" className="stencil">Vyhrává <span className="winner" data-testid="winner">{win.name}</span></h2>
         <Chart s={s} />
+        <Highlights s={s} />
         <div className="scroll-x"><table>
           <thead><tr><th scope="col">Hráč</th><th scope="col">Body</th>{PARTS.map(([k, l]) => <th key={k} scope="col">{l}</th>)}</tr></thead>
           <tbody>{rank.map(p => (

@@ -4,16 +4,22 @@ import { chooseCommand } from '../engine/bots';
 import { NODES, SHAFTS } from '../engine/map';
 import { CARDS, CONTRACT, EVENTS, KINDS, MISSION, MISSION_POINTS } from '../engine/content';
 import { FIND } from '../engine/finds';
-import { addFinds, BADGES, badgesFor, finishGame } from './profile';
+import { addFinds, BADGES, badgesFor, finishDaily, finishGame, LOOKS, profile } from './profile';
+import { Keeper, type Topic } from './keeper';
+import { dailyGame, today } from './daily';
 import { canUndoRound, newSession, redo, run, Session, undo, undoRound } from '../engine/session';
 import { TERMINALS } from '../engine/terminals';
-import type { BotLevel, Command, GameEvent, GameOptions, GameState } from '../engine/types';
+import type { BotLevel, Command, GameEvent, GameOptions, GameState, Source } from '../engine/types';
 import type { Board, Graphics } from '../board/board';
 import { recorder } from './recorder';
-import { setSound, sfx, startAudio } from './audio';
+import { setMood, setSound, sfx, startAudio } from './audio';
 
 export interface LogLine { id: number; player: number | null; text: string; tone?: 'good' | 'bad' | 'ai'; /** Čí tah to byl a v kolikátém kole; podle toho se záznam skládá do skupin. */ turn?: { player: number; round: number } }
-export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean; follow: boolean; graphics: Graphics; /** Situace, které už hráči vysvětlila první rada. */ seen: string[] }
+export interface Settings { sound: boolean; reduced: boolean; speed: 1 | 2 | 4; advisor: boolean; follow: boolean; graphics: Graphics; /** Situace, které už hráči vysvětlila první rada. */ seen: string[]; /** Vzhled figurky, odemyká se nálezy. */ look: string }
+/** Kolik který tah vynesl; z toho je na konci nejlepší tah hry. */
+export interface Turn { round: number; player: number; gain: number; why: [Source, number][] }
+/** Co se během hry sbírá pro závěrečnou obrazovku. */
+interface Story { turns: Turn[]; start: Record<Source, number> | null; fresh: string[]; daily: string | null }
 const SAVE = 'vypadek.save.v5', SETTINGS = 'vypadek.settings.v1';
 
 const store = {
@@ -23,7 +29,7 @@ const store = {
 };
 /** Kde v záznamu začal který krok a které kolo, aby Zpět smazalo i řádky vrácených tahů. */
 interface Marks { steps: number[]; rounds: number[]; undone: LogLine[][] }
-interface Save { session: Session; log: LogLine[]; marks?: Marks; logId?: string }
+interface Save { session: Session; log: LogLine[]; marks?: Marks; logId?: string; story?: Story }
 function readSave(): Save | null {
   const s = store.get<Save>(SAVE);
   // Uložená hra z jiné verze mapy by odkazovala na neexistující pole.
@@ -56,7 +62,7 @@ class Game {
   private turn: { player: number; round: number } | undefined;
   get shownLog(): LogLine[] { return this.revealed === Infinity ? this.log : this.log.filter(l => l.id <= this.revealed); }
   private marks: Marks = { steps: [], rounds: [], undone: [] };
-  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, advisor: true, follow: true, graphics: 'auto', seen: [], ...store.get<Partial<Settings>>(SETTINGS) };
+  settings: Settings = { sound: true, reduced: prefersReduced, speed: 1, advisor: true, follow: true, graphics: 'auto', seen: [], look: '', ...store.get<Partial<Settings>>(SETTINGS) };
   /** Vyhlášení směny čekající na potvrzení. */
   ceremony: Extract<GameEvent, { e: 'shiftEnded' }> | null = null;
   private ceremonyDone: (() => void) | null = null;
@@ -65,6 +71,10 @@ class Game {
   private waiting: { title: string; text: string; color?: string; ms: number }[] = [];
   /** Co člověk právě našel v datech; `fresh` jsou nálezy, které v albu ještě nebyly. */
   found: { id: number; ids: string[]; fresh: string[] } | null = null;
+  story: Story = { turns: [], start: null, fresh: [], daily: null };
+  /** Dosavadní nejlepší výsledek dnešní výzvy, když hra právě skončila. */
+  dailyBest: number | null = null;
+  private keeper = new Keeper();
   /** Na začátku hry se představí případ směny. */
   brief: number | null = null;
   board: Board | null = null;
@@ -84,6 +94,7 @@ class Game {
   private watch() {
     const s = this.session?.state;
     const waits = !s || s.phase === 'over' || this.paused || this.ceremony || document.hidden || (!this.busy && s.players[s.current].control === 'human');
+    if (s && !document.hidden && !this.paused && this.canAct && s.phase !== 'terminal' && Date.now() - this.idleFrom > 75_000) this.remark('slow');
     if (waits) { this.alive = Date.now(); this.stuck = false; return; }
     const seconds = Math.round((Date.now() - this.alive) / 1000);
     // Bez vykreslování (zakryté okno) animace nemůžou běžet; to není chyba hry.
@@ -106,6 +117,7 @@ class Game {
     if (!b) return;
     this.applySettings();
     b.setGraphics(this.settings.graphics);
+    b.setLook(this.settings.look);
     b.paused = this.paused;
     b.sync(this.view, true);
   }
@@ -122,11 +134,15 @@ class Game {
     store.set(SETTINGS, this.settings);
     if (p.sound !== undefined) setSound(p.sound);
     if (p.graphics) this.board?.setGraphics(p.graphics);
+    if (p.look !== undefined) this.board?.setLook(p.look);
     this.applySettings();
     this.emit();
   }
 
-  start(o: GameOptions) {
+  startDaily(name: string) { const day = today(); this.start(dailyGame(day, name), day); }
+  start(o: GameOptions, daily: string | null = null) {
+    this.story = { turns: [], start: null, fresh: [], daily };
+    this.keeper.reset();
     const log: LogLine[] = [{ id: ++this.lid, player: null, text: 'Nouzové napájení aktivní. Řídicí AI odpovídá.', tone: 'ai' }];
     this.load(newSession(createGame(o)), log, { steps: [], rounds: [this.lid], undone: [] });
     const id = this.brief = ++this.lid;
@@ -140,6 +156,8 @@ class Game {
     if (!s) return;
     const marks = s.marks ?? { steps: [], rounds: [], undone: [] };
     this.lid = Math.max(0, ...s.log.map(l => l.id), ...marks.steps, ...marks.rounds);
+    this.story = s.story ?? { turns: [], start: null, fresh: [], daily: null };
+    this.keeper.reset();
     this.load(s.session, s.log, marks, s.logId);
   }
   private load(session: Session, log: LogLine[], marks: Marks, logId?: string) {
@@ -151,6 +169,9 @@ class Game {
     this.run++;
     Object.assign(this, { session, view: session.state, log, marks, busy: false, rolling: null, rolls: 0, tumbling: false, revealed: Infinity, paused: false, skipping: false, ceremony: null, ceremonyDone: null, toast: null, waiting: [], found: null, brief: null });
     if (this.board) { this.board.paused = false; this.board.skipping = false; this.board.sync(session.state, true); this.board.resetView(); }
+    this.story.start ??= { ...session.state.players[session.state.current].tally };
+    this.dailyBest = null;
+    this.setTheMood();
     this.showBanner(session.state.current);
     this.save();
     this.emit();
@@ -160,6 +181,7 @@ class Game {
     recorder.add({ k: 'note', t: recorder.now(), what: 'odchod do menu' });
     recorder.keep();
     this.run++;
+    setMood({ on: false });
     Object.assign(this, { session: null, view: null, busy: false, rolling: null, tumbling: false, revealed: Infinity, paused: false, banner: null, skipping: false, ceremony: null, ceremonyDone: null, toast: null, waiting: [], found: null, brief: null });
     if (this.board) { this.board.paused = false; this.board.sync(null); this.board.resetView(); }
     this.emit();
@@ -167,7 +189,31 @@ class Game {
   private save() {
     if (!this.session) return;
     if (this.session.state.phase === 'over') store.del(SAVE);
-    else store.set(SAVE, { session: this.session, log: this.log, marks: this.marks, logId: recorder.id });
+    else store.set(SAVE, { session: this.session, log: this.log, marks: this.marks, logId: recorder.id, story: this.story });
+  }
+  /** Hudba podle toho, kde člověk je a kolik zbývá času. */
+  private setTheMood() {
+    const s = this.session?.state;
+    if (!s) return;
+    const me = s.players[s.current].control === 'human' ? s.players[s.current] : s.players.find(p => p.control === 'human') ?? s.players[s.current];
+    const left = s.shiftLen * SHIFTS - s.round, cargo = me.cargo[0] + me.cargo[1] + me.cargo[2];
+    setMood({ on: s.phase !== 'over', zone: NODES[me.node].zone, shift: s.shift, heat: Math.min(1, (s.shift - 1) * 0.18 + cargo * 0.05 + (left < 5 ? 0.35 : 0)) });
+  }
+  /** Správce promluví: do záznamu a krátce na místo pro oznámení. */
+  private voice(text: string | null) {
+    if (!text) return;
+    this.say(null, text, 'ai');
+    if (!this.skipping && this.waiting.length < 2) this.say2('Správce', text, '#bcd3dd', 4200);
+  }
+  private remark(t: Topic) { const s = this.session?.state; if (s) this.voice(this.keeper.say(t, s.round)); }
+  /** Uzavře tah a zapíše, co vynesl. */
+  private closeTurn(was: GameState, now: GameState) {
+    const i = was.current, from = this.story.start, p = now.players[i];
+    if (from) {
+      const why = (Object.keys(p.tally) as Source[]).filter(k => k !== 'awards' && k !== 'finish').map(k => [k, p.tally[k] - from[k]] as [Source, number]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+      this.story.turns = [...this.story.turns, { round: was.round, player: i, gain: why.reduce((n, x) => n + x[1], 0), why }];
+    }
+    this.story.start = { ...now.players[now.current].tally };
   }
   private showBanner(player: number) {
     const id = ++this.lid;
@@ -199,6 +245,7 @@ class Game {
     if (c.t === 'endTurn') recorder.keep();
     this.lastCmd = c.t; this.alive = began;
     if (c.t === 'rollDice') this.meanwhile[was.current] = [];
+    if (c.t === 'endTurn') this.closeTurn(was, session.state);
     const before = this.lid, newRound = session.rounds !== this.session.rounds;
     this.session = session;
     this.busy = true;
@@ -218,6 +265,7 @@ class Game {
       if (rolled) { this.rolling = e.dice; this.rolls++; this.tumbling = !this.skipping; this.emit(); }
       if (e.e === 'turnStarted') { this.rolling = null; this.view = session.state; this.showBanner(e.player); this.emit(); }
       this.cheer(e, session.state);
+      this.voice(this.keeper.react(e, session.state));
       this.gossip(e, session.state, was);
       // Chyba v animaci nesmí zastavit partii: zapíše se a hraje se dál.
       try { await this.board?.play(e); } catch (x) { recorder.add({ k: 'error', t: recorder.now(), what: `animace ${e.e}: ${x}`, stack: (x as Error)?.stack }); }
@@ -231,12 +279,17 @@ class Game {
     }
     this.view = session.state;
     this.busy = false;
+    this.setTheMood();
     this.idleFrom = this.alive = Date.now(); this.lastAnim = this.idleFrom - began;
     this.rolling = null; this.tumbling = false; this.revealed = Infinity;
     this.board?.sync(session.state);
-    if (session.state.phase === 'over') { recorder.add({ k: 'note', t: recorder.now(), what: 'konec hry' }); recorder.keep(); sfx.win(); this.endSkip(); finishGame(session.state).forEach(b => this.badge(b)); }
+    if (session.state.phase === 'over') { recorder.add({ k: 'note', t: recorder.now(), what: 'konec hry' }); recorder.keep(); sfx.win(); this.endSkip(); this.finish(session.state); finishGame(session.state).forEach(b => this.badge(b)); }
     this.emit();
     await this.botTurn();
+  }
+  private finish(s: GameState) {
+    const me = s.players.find(p => p.control === 'human');
+    if (this.story.daily && me) this.dailyBest = finishDaily(this.story.daily, me.score);
   }
   private async hold(e: Extract<GameEvent, { e: 'shiftEnded' }>) {
     const humans = this.session!.state.players.some(p => p.control === 'human');
@@ -269,7 +322,10 @@ class Game {
     badgesFor(e, s).forEach(b => this.badge(b));
     if (e.e === 'fragment' && e.finds.length && s.players[e.player].control === 'human') {
       const id = ++this.lid;
-      this.found = { id, ids: e.finds, fresh: addFinds(e.finds) };
+      const had = profile().finds.length, fresh = addFinds(e.finds), now = had + fresh.length;
+      this.story.fresh = [...this.story.fresh, ...fresh];
+      LOOKS.filter(l => l.need > had && l.need <= now).forEach(l => this.say2(`Nový vzhled: ${l.name}`, 'Najdeš ho v albu nálezů.', '#ffd36a', 4200));
+      this.found = { id, ids: e.finds, fresh };
       this.brief = null;
       this.emit();
       setTimeout(() => { if (this.found?.id === id) this.closeFound(); }, 7500);
@@ -343,6 +399,12 @@ class Game {
     this.idleFrom = this.alive = Date.now(); this.lastAnim = 0;
     sfx.relay();
     this.session = x;
+    if (what === 'undoRound') {
+      this.story.turns = this.story.turns.filter(t => t.round < x.state.round || (t.round === x.state.round && t.player < x.state.current));
+      this.story.start = { ...x.state.players[x.state.current].tally };
+    }
+    if (what !== 'redo') this.remark('undo');
+    this.setTheMood();
     this.meanwhile = [];
     this.view = x.state;
     this.rolling = null; this.tumbling = false; this.revealed = Infinity;

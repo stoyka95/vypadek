@@ -13,6 +13,16 @@ export const metal = lit('#2a3d4c', 0, { roughness: 0.34, metalness: 0.75 });
 export const dark = lit('#101c26', 0, { roughness: 0.45, metalness: 0.6 });
 export const pale = lit('#a9c4d4', 0, { roughness: 0.3, metalness: 0.5 });
 
+const lasting = new Set<string>();
+/**
+ * Uvolní materiál, ale od každého druhu si první kus nechá. S posledním materiálem by grafická karta zahodila i jeho program
+ * a další stejný efekt by se připravoval znovu, což hru pokaždé na půl vteřiny zastaví.
+ */
+export function retire(m: THREE.Material) {
+  const s = m as THREE.ShaderMaterial, key = [m.type, m.transparent, m.blending, m.side, !!(m as THREE.MeshBasicMaterial).map, s.isShaderMaterial ? s.vertexShader + s.fragmentShader : ''].join();
+  if (lasting.has(key)) m.dispose(); else lasting.add(key);
+}
+
 export function mesh(g: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], x = 0, y = 0, z = 0, shadow = true): THREE.Mesh {
   const o = new THREE.Mesh(g, m);
   o.position.set(x, y, z);

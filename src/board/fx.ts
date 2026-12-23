@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { beam, token, keep, neon, softDot, V } from './kit';
+import { beam, token, keep, neon, retire, softDot, V } from './kit';
 
 const MAX = 1800;
 interface Live { update(dt: number): boolean; o?: THREE.Object3D }
@@ -38,7 +38,13 @@ export class Fx {
   }
   resize(pixels: number) { this.mat.uniforms.uH.value = pixels; }
   clear() { for (const l of this.live) if (l.o) this.drop(l.o); this.live = []; this.sparks = []; }
-  private drop(o: THREE.Object3D) { this.root.remove(o); o.traverse(x => { const m = (x as THREE.Mesh).material; if (m && !Array.isArray(m)) m.dispose(); }); }
+  private drop(o: THREE.Object3D) { this.root.remove(o); o.traverse(x => { const m = (x as THREE.Mesh).material; if (m && !Array.isArray(m)) retire(m); }); }
+  /** Každý efekt jednou předem pod podlahou, aby se při prvním použití nečekalo na grafickou kartu. */
+  warm() {
+    const p = V(0, -9, 0), q = V(1, -9, 0);
+    this.ring(p, '#ffffff', 1, 0.6); this.pillar(p, '#ffffff', 0.6, 1); this.bolt(p, q, '#ffffff', 0.6); this.fly(p, q, '#ffffff', 0.6, 0, undefined, 0); this.burst(p, '#ffffff', 2, 0.1);
+    this.root.traverse(o => { o.frustumCulled = false; });
+  }
   private add(o: THREE.Object3D | undefined, dur: number, f: (t: number, dt: number) => void, delay = 0, end?: () => void) {
     let t = -delay;
     if (o) { o.visible = delay <= 0; this.root.add(o); }

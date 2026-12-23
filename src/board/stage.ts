@@ -60,8 +60,9 @@ export class Stage {
   private bloom!: UnrealBloomPass;
   private fault!: ShaderPass;
   private w = 1; private h = 1;
-  private slow = 0; private waited = 0; private odd = false;
+  private slow = 0; private waited = 0; private frames = 0; private span = 0; private odd = false;
   shift = 0; tear = 0; glow = 0;
+  readonly sky = new THREE.HemisphereLight('#8fd0ff', '#0a1c2a', 0.9);
 
   constructor(before: HTMLElement, private camera: THREE.PerspectiveCamera) {
     const cv = document.createElement('canvas');
@@ -72,9 +73,10 @@ export class Stage {
     const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
     this.software = /swiftshader|llvmpipe|software|basic render/i.test(gpu);
     this.best = this.software ? 'low' : /intel/i.test(gpu) && !/arc/i.test(gpu) ? 'medium' : 'high';
+    // Kontrola chyb v programech zastaví hru, dokud karta neskončí; hodí se jen při vývoji.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 0.95;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.background = new THREE.Color('#020a10');
     this.scene.fog = new THREE.Fog('#020b11', 52, 110);
     this.light();
@@ -98,13 +100,18 @@ export class Stage {
     key.position.set(-9, 22, 13);
     key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0006; key.shadow.normalBias = 0.03;
     Object.assign(key.shadow.camera, { left: -22, right: 22, top: 19, bottom: -19, near: 4, far: 60 });
-    scene.add(key, new THREE.HemisphereLight('#8fd0ff', '#0a1c2a', 0.9));
+    scene.add(key, this.sky);
   }
+  /** Zavolá se při každé změně kvality. */
+  onQuality: (q: Quality) => void = () => {};
   setQuality(q: Quality) {
     this.quality = q;
+    this.onQuality(q);
     const r = this.renderer;
     r.shadowMap.enabled = this.key.castShadow = q !== 'low';
-    const size = q === 'high' ? 2048 : 1024, shadow = this.key.shadow;
+    // Měkké okraje stínu stojí na slabší kartě polovinu výkonu; ostrý stín skoro nic.
+    r.shadowMap.type = q === 'high' ? THREE.PCFShadowMap : THREE.BasicShadowMap;
+    const size = q === 'high' ? 2048 : 1536, shadow = this.key.shadow;
     if (shadow.mapSize.x !== size) { shadow.mapSize.set(size, size); shadow.map?.dispose(); shadow.map = null; }
     this.scene.traverse(o => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m && !Array.isArray(m)) m.needsUpdate = true; });
     this.composer?.dispose();
@@ -151,8 +158,12 @@ export class Stage {
   watch(raw: number) {
     if (this.fixed || this.software || document.hidden) return;
     if ((this.waited += raw) < 3) return;
-    this.slow = raw > 0.03 && raw < 0.2 ? this.slow + raw : Math.max(0, this.slow - raw * 1.5);
-    if (this.slow > 2.2 && this.quality !== 'low') { this.slow = 0; this.waited = 0; this.setQuality(ORDER[ORDER.indexOf(this.quality) - 1]); }
+    // Rozhoduje průměr za tři sekundy. Jednotlivé snímky klamou: karta jich pár přijme hned a pak se na dlouho odmlčí.
+    if (raw < 1.5) { this.span += raw; this.frames++; }
+    if (this.span < 3) return;
+    this.slow = this.span / this.frames > 0.028 ? this.slow + 1 : 0;
+    this.span = this.frames = 0;
+    if (this.slow >= 2 && this.quality !== 'low') { this.slow = 0; this.waited = 0; this.setQuality(ORDER[ORDER.indexOf(this.quality) - 1]); }
   }
   destroy() { this.composer.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); }
 }

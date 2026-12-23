@@ -3,11 +3,31 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { KINDS } from '../engine/content';
 import type { ModuleId } from '../engine/types';
 import { bake } from './bake';
-import { beam, blob, canvasTexture, dark, ghost, halo, keep, lit, mesh, metal, neon, pale, token, V } from './kit';
+import { beam, blob, canvasTexture, dark, ghost, halo, keep, lit, mesh, metal, neon, pale, token, V, retire } from './kit';
 import { TRAY } from './world';
 import { C, PLAYER_COLORS } from './theme';
 
 /** Figurka operátora: vznášející se robot. Každý hráč má jinou barvu i hlavu. */
+/** Vzhled pláště figurky. Barvu hráče dál nese čepice, odznak a prstenec, aby se figurky nepletly. */
+let tape: THREE.CanvasTexture | null = null;
+function stripes(): THREE.CanvasTexture {
+  if (tape) return tape;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ffc52e'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#15171a';
+  for (let k = -1; k < 4; k++) { g.beginPath(); g.moveTo(k * 64, 128); g.lineTo(k * 64 + 32, 128); g.lineTo(k * 64 + 96, 0); g.lineTo(k * 64 + 64, 0); g.fill(); }
+  tape = new THREE.CanvasTexture(c);
+  tape.wrapS = tape.wrapT = THREE.RepeatWrapping; tape.repeat.set(3, 1.5); tape.colorSpace = THREE.SRGBColorSpace;
+  return tape;
+}
+const SKINS: Record<string, () => THREE.MeshPhysicalMaterialParameters> = {
+  copper: () => ({ color: '#d9824f', metalness: 0.95, roughness: 0.28, clearcoat: 0.4 }),
+  hazard: () => ({ color: '#ffffff', map: stripes(), roughness: 0.45, clearcoat: 0.6 }),
+  glass: () => ({ color: '#a9e8ff', roughness: 0.05, metalness: 0, clearcoat: 1, transparent: true, opacity: 0.42, emissive: '#2a6f8c', emissiveIntensity: 0.35 }),
+  gold: () => ({ color: '#ffcf5a', metalness: 1, roughness: 0.16, clearcoat: 1 }),
+  spirit: () => ({ color: '#0c1c24', roughness: 0.2, metalness: 0.3, clearcoat: 1, emissive: '#6dffb0', emissiveIntensity: 0.55, transparent: true, opacity: 0.72 }),
+};
 export class Robot {
   readonly root = new THREE.Group();
   private body = new THREE.Group();
@@ -15,7 +35,6 @@ export class Robot {
   private gear = new THREE.Group();
   private ring: THREE.Mesh;
   private spot: THREE.Mesh;
-  private light: THREE.PointLight;
   private shade: THREE.Mesh;
   private spin: THREE.Object3D | null = null;
   private eyes: THREE.Mesh[] = [];
@@ -23,9 +42,9 @@ export class Robot {
   private size = 1;
   yaw = 0;
 
-  constructor(readonly index: number) {
+  constructor(readonly index: number, look = '') {
     const col = PLAYER_COLORS[index], b = this.body;
-    const skin = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.3, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.12, emissive: col, emissiveIntensity: 0.04 });
+    const skin = new THREE.MeshPhysicalMaterial(SKINS[look]?.() ?? { color: col, roughness: 0.3, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.12, emissive: col, emissiveIntensity: 0.04 });
     const glass = new THREE.MeshPhysicalMaterial({ color: '#05090d', roughness: 0.06, metalness: 0.2, clearcoat: 1 });
     b.add(
       mesh(keep('rBody', () => new THREE.SphereGeometry(0.34, 28, 20).scale(1, 0.92, 0.95)), skin, 0, 0.4, 0),
@@ -45,13 +64,11 @@ export class Robot {
     this.ring = mesh(keep('rRing', () => new THREE.TorusGeometry(0.62, 0.055, 8, 48).rotateX(Math.PI / 2)), neon(col, 1.6), 0, 0.06, 0, false);
     const disc = mesh(keep('rDisc', () => new THREE.CircleGeometry(0.6, 40).rotateX(-Math.PI / 2)), ghost(col, 0.14), 0, 0.05, 0, false);
     this.spot = beam(col, 0.55, 0.95, 4.5, 0.1);
-    this.light = new THREE.PointLight(col, 0.8, 4, 1.6);
-    this.light.position.y = 1.6;
     this.bag.position.y = 0.75;
     b.add(this.gear);
     bake(b, [this.gear, ...this.eyes, ...(this.spin ? [this.spin] : [])]);
     this.shade = blob(1);
-    this.root.add(b, this.ring, disc, this.spot, this.light, this.bag, this.shade);
+    this.root.add(b, this.ring, disc, this.spot, this.bag, this.shade);
   }
   private hat(i: number, col: string, skin: THREE.Material) {
     const g = new THREE.Group();
@@ -93,7 +110,7 @@ export class Robot {
     this.body.rotation.y += d * k;
     this.bag.rotation.y += dt * (calm ? 0.1 : 0.5);
     if (this.spin) this.spin.rotation.y += dt * (active && !calm ? 5 : 1);
-    this.spot.visible = active; this.light.visible = active;
+    this.spot.visible = active;
     this.ring.scale.setScalar(active ? 1.15 : 0.8);
   }
 }
@@ -144,7 +161,7 @@ export class Beacon {
     this.root.position.set(x, y, z);
   }
   update(t: number, calm: boolean) { const k = calm ? 0.5 : 0.5 + 0.5 * Math.sin(t * 2.4); this.ring.scale.setScalar(1 + k * 0.08); (this.ray.material as THREE.ShaderMaterial).uniforms.uA.value = 0.14 + k * 0.12; }
-  dispose() { this.ray.geometry.dispose(); (this.ray.material as THREE.Material).dispose(); (this.ring.material as THREE.Material).dispose(); }
+  dispose() { this.ray.geometry.dispose(); retire(this.ray.material as THREE.Material); retire(this.ring.material as THREE.Material); }
 }
 
 const FACES = [3, 4, 1, 6, 2, 5]; // +x −x +y −y +z −z
@@ -172,11 +189,15 @@ export class Dice {
     this.root.visible = false;
     this.paint(['#f4fbff', '#f4fbff']);
   }
+  private painted = '';
   private paint(colors: string[]) {
+    if (colors.join() === this.painted) return;
+    const first = !this.painted;
+    this.painted = colors.join();
     this.dice.forEach((d, i) => (d.o.material as THREE.MeshPhysicalMaterial[]).forEach((m, f) => {
       m.map?.dispose();
       m.map = canvasTexture(128, 128, c => { c.fillStyle = colors[i]; c.fillRect(0, 0, 128, 128); c.fillStyle = '#07202c'; for (const [x, y] of PIPS[FACES[f]]) { c.beginPath(); c.arc(64 + x * 32, 64 + y * 32, 14, 0, 7); c.fill(); } });
-      m.color.set('#c4d2da'); m.needsUpdate = true;
+      m.color.set('#c4d2da'); m.needsUpdate = first;
     }));
   }
   throw(values: readonly number[], colors?: string[]) {

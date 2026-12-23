@@ -6,7 +6,7 @@ import { missionStep, RULES } from '../engine/engine';
 import { SwapContract } from './Score';
 import type { GameState } from '../engine/types';
 import { game, useGame } from '../game/game';
-import { profile } from '../game/profile';
+import { LOOKS, profile } from '../game/profile';
 import { Dialog } from './Dialogs';
 import { Icon, KIND_ICON } from './Icon';
 import { focus, solo } from './text';
@@ -142,12 +142,27 @@ function Case({ s }: { s: GameState }) {
     </>
   );
 }
+/** Vzhled vlastní figurky; další se odemykají počtem nálezů. */
+function Looks({ n }: { n: number }) {
+  const g = useGame();
+  return (
+    <section className="looks" aria-label="Vzhled figurky">
+      <h4>Vzhled tvojí figurky</h4>
+      <div>{LOOKS.map(l => (
+        <button key={l.id} disabled={n < l.need} aria-pressed={g.settings.look === l.id} data-testid={`look-${l.id || 'color'}`} onClick={() => game.set({ look: l.id })}>
+          <i style={{ background: l.swatch }} /><span>{l.name}</span><small>{n < l.need ? `od ${l.need} nálezů` : g.settings.look === l.id ? 'používáš' : 'vybrat'}</small>
+        </button>
+      ))}</div>
+    </section>
+  );
+}
 function Album({ s }: { s: GameState | null }) {
   const now = s ? focus(s).finds : [], known = new Set([...profile().finds, ...now]);
   const [open, setOpen] = useState<Find | null>(() => (now.length ? FIND[now[now.length - 1]] : null));
   return (
     <>
       <p className="hint">Každá data, která vezmeš, jsou kus příběhu stanice. Zatím máš {known.size} z {FINDS.length}.</p>
+      <Looks n={known.size} />
       {open && <div className="file opened" style={kindVar(open.kind)}><FindArt f={open} /><div><small>{KINDS[open.kind].name}</small><h3>{open.title}</h3><p>{open.text}</p></div></div>}
       {KINDS.map((k, kind) => (
         <section key={k.name} className="album" style={kindVar(kind)}>

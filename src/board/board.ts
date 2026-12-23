@@ -6,7 +6,7 @@ import type { FieldType, GameEvent, GameState } from '../engine/types';
 import { Beacon, Crate, Dice, Robot, Warden } from './actors';
 import { Fx } from './fx';
 import { flow, ribbon, shared } from './ground';
-import { V } from './kit';
+import { V, retire } from './kit';
 import { Labels, type Box, type Want } from './labels';
 import { DIST, FOV, Lens, PITCH, Stage, type Quality } from './stage';
 import { C, CAPTION, captionOf, colorOf, KIND_SIGN, icon, mix, PLAYER_COLORS, rgba } from './theme';
@@ -25,6 +25,7 @@ const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 /** Na téhle velikosti (pixelů na metr stanice) mají popisky svou základní velikost. */
 const UNIT = 32;
 
+const ALARM = new THREE.Color('#ff5a4a');
 /** Herní plán: 3D stanice a nad ní plátno s popisky. Vlastní herní hodiny: pauza je zastaví, rychlost je násobí, přeskočení je dožene. */
 export class Board {
   private ctx: CanvasRenderingContext2D;
@@ -32,6 +33,10 @@ export class Board {
   private stage: Stage | null = null;
   private world: World | null = null;
   private fx = new Fx();
+  /** Světlo nad figurkou na tahu. Je na scéně pořád: kdyby počet světel kolísal, připravovaly by se znovu všechny materiály. */
+  private lamp = new THREE.PointLight('#ffffff', 0, 4, 1.6);
+  /** Vzorky předmětů, které se ve hře objeví až později; pár snímků pod podlahou a karta je na ně připravená. */
+  private samples: { root: THREE.Group; frames: number } | null = null;
   private dice = new Dice();
   private robots: Robot[] = [];
   private warden: Warden | null = null;
@@ -54,6 +59,12 @@ export class Board {
   private dark = new Set<string>();
   private glitch = 0;
   private shock = 0;
+  /** Jak je stanice sešlá: 0 v první směně, 1 v poslední. */
+  private decay = 0;
+  private dip = 0; private spark = 6;
+  /** Ztlumení před velkou chvílí: `hush` je teď, `want` kam míří. */
+  private hush = 0; private want = 0;
+  private look3d = '';
   private power = 1;          // náběh osvětlení 0..1
   private intro = 0;          // přílet kamery 1..0
   private look: { p: THREE.Vector3; k: number; until: number } | null = null;
@@ -105,7 +116,11 @@ export class Board {
     this.ctx = cv.getContext('2d')!;
     try {
       this.stage = new Stage(cv, this.lens.camera);
+      this.stage.scene.add(this.lamp);
       this.world = new World();
+      const world = this.world;
+      this.stage.onQuality = q => world.thrifty(q !== 'high');
+      world.thrifty(this.stage.quality !== 'high');
       this.stage.scene.add(this.world.root, this.fx.root, this.dice.root);
       this.dice.onHit = p => { this.fx.ring(V(p.x, p.y - 0.5, p.z), C.gold, 1.4, 0.4); this.fx.burst(V(p.x, p.y - 0.4, p.z), C.gold, 8, 1.6, { size: 0.14, life: 0.5 }); };
     } catch { this.stage?.destroy(); this.stage = null; this.world = null; } // bez WebGL se kreslí zjednodušený plán
@@ -293,9 +308,7 @@ export class Board {
     }
     if (this.drones.length !== s.players.length) {
       this.drones = s.players.map(() => ({ x: 0, y: 0, h: 0, z: 0, tx: 0, ty: 0, th: 0, busy: false, cargo: [0, 0, 0] }));
-      this.robots.forEach(r => r.root.removeFromParent());
-      this.robots = s.players.map((_, i) => new Robot(i));
-      this.robots.forEach(r => this.stage?.scene.add(r.root));
+      this.build(s);
       hard = true;
     }
     s.players.forEach((p, i) => {
@@ -390,7 +403,7 @@ export class Board {
           fx.burst(pos(0.25), col, 2, 0.5, { g: 0.2, life: 0.6, size: 0.3 });
         });
         Object.assign(drone, { tx: bx, ty: by, th: h1, h: h1, z: 0 });
-        sfx.step();
+        sfx.step(b.zone);
         fx.ring(pos(0), col, 1.5, 0.45); this.world?.flash(ev.to); if (near) this.world?.ripple(bx, by, col, 0.3, 9);
         await this.sleep(40);
         break;
@@ -419,8 +432,11 @@ export class Board {
         if (ev.result !== 'opened' && ev.result !== 'alarm') break;
         const kc = KINDS[kindOfZone(NODES[ev.node].zone)].color;
         this.focusOn(this.node(ev.node, 1), 1.35, 1.6);
-        sfx.hack();
-        for (let k = 0; k < 3; k++) { fx.ring(this.node(ev.node), C.gold, 1.6 + k * 0.8, 0.6, k * 0.2); await this.sleep(200); }
+        if (ev.roll) await this.suspense(350);
+        // Číselník cvaká čím dál rychleji a u rizikového pokusu se na okamžik zastaví.
+        for (let k = 0; k < 5; k++) { sfx.tick(); fx.ring(this.node(ev.node), C.gold, 1.2 + k * 0.45, 0.5); await this.sleep(210 - k * 28); }
+        if (ev.roll) { this.float(this.node(ev.node, 2.2), `hod ${ev.roll}`, ev.result === 'alarm' ? C.danger : C.phosphor); await this.sleep(420); }
+        this.release();
         if (ev.result === 'alarm') {
           sfx.alarm(); say('poplach!', C.danger); this.shock = 1; this.kick(0.7);
           this.world?.setPad(ev.node, 'corridor'); this.world?.ripple(NODES[ev.node].x, NODES[ev.node].y, C.danger, 1.6);
@@ -536,13 +552,17 @@ export class Board {
         from.forEach((f, k) => { Object.assign(f.d, { tx: to[k].x, ty: to[k].y, th: to[k].h, z: 0, busy: false }); fx.ring(pos(0, f.d), PLAYER_COLORS[pair[k]], 2.6, 0.7); });
         break;
       }
-      case 'duelOffered': sfx.alarm(); fx.bolt(() => pos(0.9), () => pos(0.9, this.drones[ev.rival]), C.danger, 0.8); await this.sleep(300); break;
+      case 'duelOffered': sfx.tick(); fx.bolt(() => pos(0.9), () => pos(0.9, this.drones[ev.rival]), C.danger, 0.8); await this.sleep(300); break;
       case 'duelFought': {
         const q = this.drones[ev.rival];
-        if (drone && q) this.focusOn(V((drone.x + q.x) / 2, drone.h + 0.8, (drone.y + q.y) / 2), 1.4, 2);
+        if (drone && q) this.focusOn(V((drone.x + q.x) / 2, drone.h + 0.8, (drone.y + q.y) / 2), 1.4, 3);
+        if (ev.stake) { const st = `v sázce ${ev.stake}`; this.float(pos(2), st, C.gold); }
+        await this.suspense(450);
         this.dice.throw(ev.rolls, [col, PLAYER_COLORS[ev.rival]]);
         sfx.dice();
         for (let k = 0; k < 4; k++) { if (q) fx.bolt(() => pos(0.9), () => pos(0.9, q), k % 2 ? col : PLAYER_COLORS[ev.rival], 0.3); await this.sleep(240); }
+        await this.sleep(260);
+        this.release(); sfx.boom();
         const w = ev.won ? ev.player : ev.rival, l = ev.won ? ev.rival : ev.player, a = this.drones[w], b = this.drones[l];
         if (a) { fx.confetti(pos(1, a), 70); fx.pillar(pos(0, a), PLAYER_COLORS[w], 1.2, 8); }
         if (b) fx.burst(pos(0.6, b), C.danger, 30, 3);
@@ -572,17 +592,21 @@ export class Board {
           break;
         }
         this.focusOn(V(0, 1.6, 0), 1.45, 2.6);
-        await this.sleep(250);
-        list.forEach((c, j) => fx.fly(pos(1), orb, c, 0.7, j * 0.17, land(c), 2));
+        await this.suspense(list.length > 2 ? 650 : 300);
+        list.forEach((c, j) => fx.fly(pos(1), orb, c, 0.7, j * 0.17, () => { land(c)(); sfx.combo(j + 1); }, 2));
         if (drone) drone.cargo = [0, 0, 0];
         await this.sleep(700 + list.length * 170);
+        // Nádech: všechno ztichne a teprve pak Jádro vzplane.
+        await this.sleep(list.length > 2 ? 380 : 120);
+        this.release(); sfx.boom();
         this.shock = 1; this.kick(0.8);
         if (this.world) { this.world.surge = 1.1; this.world.ripple(0, 0, '#ffffff', 1.1, 16); this.world.ripple(0, 0, col, 1, 11); }
         fx.confetti(orb, 120 + 40 * list.length, 7); fx.pillar(V(0, 0.2, 0), C.azure, 1.8, 18, 1.2);
         fx.ring(V(0, 0.15, 0), C.azure, 14, 1.6); fx.ring(V(0, 0.15, 0), col, 11, 1.6, 0.15);
         this.float(V(0, ORB + 2.4, 0), `+${ev.points}`, C.gold);
         sfx.arrive();
-        await this.sleep(1200);
+        await this.sleep(700);
+        for (let k = 0; k < 3; k++) { fx.burst(orb, k % 2 ? col : C.azure, 16, 1.6, { g: -0.4, life: 1.6, size: 0.3 }); await this.sleep(180); }
         break;
       }
       case 'turnStarted': if (drone) { fx.ring(pos(0), col, 2.4, 0.8); fx.pillar(pos(0), col, 0.9, 6); } await this.sleep(200); break;
@@ -596,6 +620,37 @@ export class Board {
         await this.sleep(200);
         break;
     }
+  }
+  /** Napětí před velkou chvílí: světla ztlumí, obraz se stáhne. Přeskočené a omezené animace to vynechají. */
+  private async suspense(ms: number) { if (this.reduced || this.skipping) return; this.want = 1; sfx.rise(ms / 1000 / this.speed); await this.sleep(ms); }
+  private release() { this.want = 0; }
+  /** Vzhled figurek lidí; mění se i během hry. */
+  setLook(id: string) {
+    if (id === this.look3d) return;
+    this.look3d = id;
+    if (this.state) this.build(this.state);
+  }
+  private build(s: GameState) {
+    this.robots.forEach(r => r.root.removeFromParent());
+    const first = s.players.findIndex(p => p.control === 'human');
+    this.robots = s.players.map((_, i) => new Robot(i, i === first ? this.look3d : ''));
+    this.robots.forEach(r => this.stage?.scene.add(r.root));
+  }
+  private warm() {
+    if (!this.stage || this.stage.software || this.samples?.frames === 0) return;
+    if (!this.samples) {
+      const root = new THREE.Group(), robot = new Robot(1), from = MAP.nodes[0];
+      robot.set([1, 1, 1], ['shield', 'servo', 'converter', 'grip'], false);
+      root.add(robot.root, new Crate(0, 0, 0).root, new Beacon(0, 0, 0, '#ffffff').root, new THREE.Mesh(ribbon([from.id, from.next[0]], 0.3, 0), flow('#ffffff', 1, 1.1)));
+      root.position.y = -12;
+      root.traverse(o => { o.frustumCulled = false; });
+      this.stage.scene.add(root);
+      this.fx.warm();
+      this.dice.root.visible = true;
+      this.samples = { root, frames: 4 };
+      return;
+    }
+    if (--this.samples.frames === 0) { this.samples.root.removeFromParent(); if (!this.state) this.dice.hide(); }
   }
   private kick(n: number) { if (!this.reduced) this.shock = Math.max(this.shock, n); }
   private float(p: THREE.Vector3, text: string, color: string) {
@@ -634,6 +689,20 @@ export class Board {
   private step(dt: number, gdt: number, raw: number) {
     const t = this.amb, calm = this.reduced;
     this.power = Math.min(1, this.power + dt / 1.8);
+    this.hush += ((this.skipping ? 0 : this.want) - this.hush) * (1 - Math.exp(-raw * 5));
+    const worn = this.state && !this.attract && this.state.phase !== 'over' ? (this.state.shift - 1) / 2 : 0;
+    this.decay += (worn - this.decay) * (1 - Math.exp(-raw * 1.2));
+    // Stará stanice: světla občas klesnou a někde přeskočí jiskra.
+    this.dip = Math.max(0, this.dip - dt * 2.4);
+    if (!calm && this.decay > 0.2 && (this.spark -= dt * this.decay) < 0) {
+      this.spark = 3 + Math.random() * 5;
+      const n = MAP.nodes[Math.floor(Math.random() * MAP.nodes.length)], at = this.node(n.id, 0.6);
+      at.x += Math.random() - 0.5;
+      this.fx.burst(at, '#ffd9a0', 14, 2.6, { g: 5, life: 0.7, size: 0.22 });
+      if (this.decay > 0.7) this.fx.bolt(at.clone().add(V(0, 2.2, 0)), at, '#bfe6ff', 0.25);
+      this.dip = 0.35 + this.decay * 0.3;
+    }
+    const lights = this.power * (1 - 0.2 * this.decay - this.dip * 0.35) * (1 - 0.6 * this.hush);
     this.intro = Math.max(0, this.intro - dt / 2);
     this.glitch = Math.max(0, this.glitch - dt);
     this.shock = Math.max(0, this.shock - dt * 1.1);
@@ -646,6 +715,10 @@ export class Board {
       r.place(d.x, d.h, d.y, d.z);
       r.update(dt, t, calm, this.state?.current === i && this.state.phase !== 'over');
     }
+    const turn = this.state && this.state.phase !== 'over' ? this.drones[this.state.current] : undefined;
+    this.lamp.intensity = turn ? 0.8 : 0;
+    if (turn) { this.lamp.color.set(PLAYER_COLORS[this.state!.current]); this.lamp.position.set(turn.x, turn.h + turn.z + 1.6, turn.y); }
+    this.warm();
     for (const b of this.boxes.values()) b.o.update(dt, t, calm, Math.max(0, Math.min(1, (this.clock - b.at) / 0.9)));
     if (this.eye && !this.warden) { this.warden = new Warden(); this.stage?.scene.add(this.warden.root); }
     if (this.warden) { this.warden.root.visible = !!this.eye; if (this.eye) { this.warden.root.position.set(this.eye.x, this.eye.h + TOP, this.eye.y); this.warden.update(dt, t, calm); } }
@@ -655,9 +728,10 @@ export class Board {
     if (this.world) this.world.focus = this.targets.length ? new Set(this.targets.map(x => x.node)) : this.preview ? new Set(this.preview.ends) : this.reachable;
     this.dice.update(gdt);
     this.fx.update(gdt);
-    if (this.world) { this.world.power = this.power; this.world.update(dt, t, calm); }
+    if (this.world) { this.world.power = lights; this.world.update(dt, t, calm); }
     if (this.stage) {
-      const p = 0.25 + 0.75 * this.power;
+      const p = 0.25 + 0.75 * lights, siren = this.decay > 0.75 ? (calm ? 0.4 : 0.5 + 0.5 * Math.sin(t * 2.1)) * (this.decay - 0.75) * 4 : 0;
+      this.stage.sky.color.set('#8fd0ff').lerp(ALARM, siren * 0.6); this.stage.sky.intensity = (0.9 + siren * 0.35) * (1 - 0.5 * this.hush);
       this.stage.key.intensity = 2.1 * p; this.stage.scene.environmentIntensity = 0.75 * p;
       this.stage.glow = Math.min(1, this.shock * 0.6 + (this.world?.surge ?? 0) * 0.5);
       this.stage.shift = calm ? 0 : this.glitch * 0.5 + this.shock * 0.18; this.stage.tear = calm ? 0 : this.glitch;
@@ -713,7 +787,7 @@ export class Board {
     if (key === this.marked || !scene) return;
     this.marked = key;
     for (const b of this.beacons) { b.root.removeFromParent(); b.dispose(); }
-    for (const m of this.path) { m.removeFromParent(); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    for (const m of this.path) { m.removeFromParent(); m.geometry.dispose(); retire(m.material as THREE.Material); }
     this.beacons = []; this.path = [];
     const add = (id: string, color: string) => { const n = NODES[id], b = new Beacon(n.x, n.type === 'core' ? 0.1 : n.h + TOP, n.y, color); if (n.type === 'core') b.root.scale.set(3, 1, 3); this.beacons.push(b); scene.add(b.root); };
     if (p && s) {
@@ -732,6 +806,12 @@ export class Board {
     c.globalCompositeOperation = 'source-over';
     c.clearRect(0, 0, this.w, this.h);
     if (!this.stage) this.flat(c);
+    const edge = Math.max(this.hush * 0.8, this.decay * 0.35);
+    if (s && edge > 0.02) {
+      const g = c.createRadialGradient(this.w / 2, this.h * 0.45, this.h * 0.25, this.w / 2, this.h * 0.45, Math.max(this.w, this.h) * 0.68);
+      g.addColorStop(0, 'rgba(0,3,6,0)'); g.addColorStop(1, `rgba(0,3,6,${edge.toFixed(3)})`);
+      c.fillStyle = g; c.fillRect(0, 0, this.w, this.h);
+    }
     if (s && !this.attract && this.intro < 0.35) { this.arrange(s); this.labels.draw(c, this.reduced ? 1 : raw); this.names(c, s); }
     this.floating(c);
     if (s && !this.attract && !this.small) this.heralds(c);

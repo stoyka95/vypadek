@@ -58,6 +58,10 @@ export class World {
   private surging: THREE.ShaderMaterial[];
   private moving: Moving;
   private hall = new THREE.Group();
+  /** Úsporné světlo: místo tří svítí jedno a přechází do sálu, kde se hraje. */
+  private roomLight = new THREE.PointLight('#ffffff', 0, 15, 1.6);
+  private lit = 0;
+  thrifty(on: boolean) { this.roomLight.visible = on; for (const m of this.rooms) m.light.visible = !on; }
   private rooms: { lamp: { value: number }; light: THREE.PointLight; glow: THREE.MeshBasicMaterial[]; base: THREE.Color[]; on: number }[] = [];
   private doors: { x: number; z: number; leaves: THREE.Object3D[]; open: number }[] = [];
   /** Kde stojí figurky: rozsvěcejí sály a otevírají dveře. */
@@ -194,6 +198,7 @@ export class World {
     const h = halo(C.azure, 9, 0.28); h.position.y = ORB;
     this.coreLight.position.set(0, ORB + 0.4, 1.2);
     g.add(this.column, down, h, this.coreLight);
+    this.root.add(this.roomLight);
     // Potrubí, kterým sektory napájejí Jádro
     HALLS.forEach((s, i) => {
       const u = (s.u0 + s.u1) / 2, v = (s.v0 + s.v1) / 2, [x0, z0] = i === 0 ? [s.u1, v] : i === 1 ? [u, s.v1] : [s.u0, v], y0 = s.h - 0.4;
@@ -339,6 +344,13 @@ export class World {
       m.lamp.value = (DIM + m.on * 1.3) * this.power; m.light.intensity = m.on * 19 * this.power;
       m.glow.forEach((g, k) => g.color.copy(m.base[k]).multiplyScalar((0.4 + m.on * 0.85) * this.power));
     });
+    const best = this.rooms.reduce((a, m, i) => (m.on > this.rooms[a].on + 0.05 ? i : a), this.lit), room = this.rooms[this.lit];
+    if (room && this.roomLight.visible) {
+      const want = best === this.lit ? room.on * 19 * this.power : 0;
+      this.roomLight.intensity += (want - this.roomLight.intensity) * (1 - Math.exp(-dt * 6));
+      if (best !== this.lit && this.roomLight.intensity < 0.6) this.lit = best;
+      room.light.getWorldPosition(this.roomLight.position); this.roomLight.color.copy(room.light.color);
+    }
     for (const d of this.doors) {
       const near = this.visitors.some(x => Math.hypot(x.x - d.x, x.z - d.z) < 2.3);
       d.open += ((near ? 1 : 0) - d.open) * (1 - Math.exp(-dt * 7));

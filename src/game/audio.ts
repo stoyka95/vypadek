@@ -24,6 +24,7 @@ export function startAudio() {
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   ambient();
+  music();
 }
 
 function ambient() {
@@ -46,6 +47,39 @@ function ambient() {
   setTimeout(far, 6000);
 }
 
+/** Nálada hry: sál, kde člověk je, směna a jak moc jde do tuhého (0 až 1). */
+const mood = { zone: 0, shift: 1, heat: 0, on: false };
+export function setMood(m: Partial<typeof mood>) { Object.assign(mood, m); }
+/** Každý sál má svoje tóny a barvu: obytný teplou, laboratoře skleněnou, strojovna hrubou, Jádro zpívá. */
+const ROOMS: { root: number; scale: number[]; type: OscillatorType; dur: number; vol: number }[] = [
+  { root: 110, scale: [0, 7, 10, 12, 15], type: 'sine', dur: 2.6, vol: 0.03 },
+  { root: 130.8, scale: [0, 3, 7, 10, 14], type: 'triangle', dur: 2.2, vol: 0.034 },
+  { root: 220, scale: [0, 2, 7, 9, 14], type: 'sine', dur: 1.8, vol: 0.026 },
+  { root: 82.4, scale: [0, 1, 5, 7, 8], type: 'sawtooth', dur: 0.7, vol: 0.017 },
+  { root: 146.8, scale: [0, 7, 12, 16, 19], type: 'sine', dur: 4, vol: 0.036 },
+];
+/** Tichá hudba skládaná za běhu: s napětím zrychluje a v poslední směně pod ní tepe bas. */
+function music() {
+  let next = 0, beat = 0, walk = 2;
+  setInterval(() => {
+    if (!ac || ac.state !== 'running' || !enabled || !mood.on) return;
+    if (next < ac.currentTime) next = ac.currentTime + 0.05;
+    while (next < ac.currentTime + 0.35) {
+      const r = ROOMS[Math.min(4, mood.zone)], step = 0.62 - mood.heat * 0.26, at = next - ac.currentTime;
+      if (Math.random() < 0.34 + mood.heat * 0.34) {
+        walk = Math.max(0, Math.min(r.scale.length - 1, walk + Math.floor(Math.random() * 3) - 1));
+        const f = r.root * 2 ** (r.scale[walk] / 12);
+        tone(f, r.dur, r.vol, r.type, undefined, at);
+        if (Math.random() < 0.3) tone(f * 2, r.dur * 0.8, r.vol * 0.45, 'sine', undefined, at + step / 2);
+      }
+      if (mood.shift === 3 && beat % 4 === 0) { tone(55, 0.42, 0.1 + mood.heat * 0.08, 'sine', 38, at); if (mood.heat > 0.5) tone(55, 0.3, 0.07, 'sine', 40, at + step * 0.6); }
+      if (mood.zone === 3 && beat % 8 === 4) hiss(0.12, 0.05, 420, at, 4);
+      if (mood.zone === 2 && beat % 16 === 9) tone(1760, 0.05, 0.014, 'square', undefined, at);
+      beat++; next += step;
+    }
+  }, 150);
+}
+
 function tone(f: number, dur: number, vol: number, type: OscillatorType = 'sine', to?: number, delay = 0) {
   if (!ac || !master || !enabled) return;
   const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
@@ -65,7 +99,18 @@ function hiss(dur: number, vol: number, freq: number, delay = 0, q = 1) {
 export const sfx = {
   click: () => { hiss(0.03, 0.25, 2400); tone(900, 0.04, 0.05, 'square'); },
   relay: () => { hiss(0.025, 0.4, 1800); hiss(0.03, 0.25, 900, 0.05); },
-  step: () => { tone(520, 0.09, 0.09, 'triangle', 320); hiss(0.04, 0.12, 3000); },
+  /** Krok zní v každém sále jinak: koberec, dlaždice, plech, sklo u Jádra. */
+  step: (zone = 0) => {
+    if (zone === 1) { tone(240, 0.1, 0.1, 'triangle', 150); hiss(0.05, 0.1, 700); }
+    else if (zone === 2) { tone(880, 0.07, 0.06, 'sine', 660); hiss(0.025, 0.12, 4200); }
+    else if (zone === 3) { tone(190, 0.14, 0.09, 'square', 120); hiss(0.09, 0.14, 1500, 0, 5); }
+    else if (zone === 4) { tone(740, 0.3, 0.06, 'sine', 700); hiss(0.03, 0.08, 5000); }
+    else { tone(520, 0.09, 0.09, 'triangle', 320); hiss(0.04, 0.12, 3000); }
+  },
+  /** Napětí před velkou chvílí a tikání trezoru. */
+  rise: (sec = 1) => { tone(90, sec, 0.12, 'sawtooth', 360); hiss(sec, 0.05, 900, 0, 2); },
+  tick: () => { hiss(0.02, 0.35, 2600); tone(1400, 0.03, 0.05, 'square'); },
+  boom: () => { tone(120, 0.9, 0.32, 'sine', 32); hiss(0.5, 0.3, 300); },
   dice: () => { for (let i = 0; i < 9; i++) tone(700 + Math.random() * 900, 0.04, 0.05, 'square', undefined, i * 0.07 + i * i * 0.004); tone(1200, 0.2, 0.1, 'sine', 1200, 0.9); },
   energy: () => { tone(440, 0.14, 0.1, 'sine', 880); tone(660, 0.18, 0.07, 'sine', 1320, 0.07); },
   fragment: () => { [880, 1174, 1568].forEach((f, i) => tone(f, 0.5, 0.08, 'sine', undefined, i * 0.08)); },

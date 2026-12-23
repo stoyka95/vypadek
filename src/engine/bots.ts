@@ -2,7 +2,7 @@ import { CONTRACT } from './content';
 import { apply, cardCommands, duelWon, hackCost, haulValue, legalCommands, load, missionStep, RULES, totalRounds } from './engine';
 import { distances, MAP } from './map';
 import { nextRandom, rollInt } from './rng';
-import type { BotLevel, Command, GameState, ModuleId } from './types';
+import type { BotLevel, Command, GameState, ModuleId, PerkId, Player } from './types';
 
 const distCache = new Map<string, Record<string, number>>();
 function dist(open: string[]) {
@@ -16,10 +16,19 @@ const closed = dist([]);
 export interface Style { step: number; data: number; energy: number; contract: number }
 export const WEIGHTS: Style = { step: 7, data: 0.9, energy: 9, contract: 0.8 };
 export const TUNE: Record<number, Style> = {};
+/** Povaha bota podle schopnosti: co má rád a jak moc riskuje. */
+export const PERSONA: Record<PerkId, { name: string; desc: string; nerve: number; style: Style }> = {
+  courier: { name: 'spěchá', desc: 'žene se k Jádru a neotálí', nerve: 0, style: { ...WEIGHTS, step: 7.8 } },
+  fixer: { name: 'opatrný', desc: 'šetří energii a neriskuje', nerve: -0.2, style: { ...WEIGHTS, energy: 10 } },
+  scout: { name: 'zvědavý', desc: 'jde po zakázkách a případech', nerve: 0.05, style: { ...WEIGHTS, contract: 1 } },
+  guard: { name: 'rváč', desc: 'vyhledává duely a rád sází', nerve: 0.25, style: { ...WEIGHTS, energy: 8.4 } },
+};
+const persona = (p: Player) => (p.control !== 'human' && p.perk ? PERSONA[p.perk] : null);
+const styleOf = (s: GameState, me: number): Style => TUNE[me] ?? persona(s.players[me])?.style ?? WEIGHTS;
 const VALUE: Record<ModuleId, number> = { servo: 150, shield: 70, converter: 80, grip: 130 };
 
 /** Odhad, kolik bodů z pozice hráče nakonec bude. */
-export function evaluate(s: GameState, me: number, W: Style = TUNE[me] ?? WEIGHTS): number {
+export function evaluate(s: GameState, me: number, W: Style = styleOf(s, me)): number {
   const p = s.players[me];
   if (s.phase === 'over') return p.score;
   const roundsLeft = totalRounds(s) - s.round + 1;
@@ -72,8 +81,8 @@ function gamble(s: GameState, c: Command, me: number, W: Style): number {
   if (q) { let n = 0; for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) if (duelWon(p, q, a, b)) n++; chance = n / 36; }
   const end = (rng: number) => evaluate(apply({ ...s, rng }, c).state, me, W);
   const good = end(seedFor(6, 1)), bad = end(seedFor(1, 6)), rest = s.players.filter(x => x.id !== me).map(x => x.score);
-  const mood = p.score < Math.min(...rest) ? 0.12 : p.score > Math.max(...rest) ? -0.12 : 0;
-  return chance * good + (1 - chance) * bad + mood * Math.sqrt(chance * (1 - chance)) * Math.abs(good - bad);
+  const mood = p.score < Math.min(...rest) ? 0.12 : p.score > Math.max(...rest) ? -0.12 : 0, nerve = persona(p)?.nerve ?? 0;
+  return chance * good + (1 - chance) * bad + (mood + nerve) * Math.sqrt(chance * (1 - chance)) * Math.abs(good - bad);
 }
 
 /** Zakázky, které se při běžné hře samy nesplní. */
@@ -112,7 +121,7 @@ export function chooseCommand(s: GameState, level: BotLevel): Command {
   // Náhoda bota nesmí hýbat generátorem hry, jinak by se měnily hody.
   const [roll] = nextRandom((s.rng ^ (s.round * 7919 + me * 104729 + s.phase.length * 31 + s.players[me].energy * 13)) | 0);
   if (s.phase === 'roll') return cardPlan(s, me) ?? swapPlan(s, me) ?? { t: 'rollDice' };
-  const W = TUNE[me] ?? WEIGHTS;
+  const W = styleOf(s, me);
   if (s.phase === 'action') { const c = cardPlan(s, me); if (c) return c; }
   const all = plans(s, me, W).sort((a, b) => b.v - a.v);
   // Slabý hod: zkusí přehodit.

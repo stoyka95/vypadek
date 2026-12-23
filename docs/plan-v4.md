@@ -54,13 +54,13 @@ Po každé fázi: `npm test`, typová kontrola, e2e, snímky v prohlížeči, co
 
 ## Fáze 4: zážitek
 
-- [ ] 4.1 Velké chvíle (Jádro, trezor, duel): napětí, vrchol, doznění
-- [ ] 4.2 Stanice s každou směnou tmavne a chátrá, v poslední je poplach
-- [ ] 4.3 Správce komentuje, co hráč dělá
-- [ ] 4.4 Hudba podle situace, jiný zvuk v každém sektoru
-- [ ] 4.5 Operátoři s vlastní schopností, boti s povahou
-- [ ] 4.6 Denní výzva a vzhled figurek za nálezy
-- [ ] 4.7 Konec hry ukáže nejlepší tah a nové nálezy
+- [x] 4.1 Velké chvíle (Jádro, trezor, duel): napětí, vrchol, doznění
+- [x] 4.2 Stanice s každou směnou tmavne a chátrá, v poslední je poplach
+- [x] 4.3 Správce komentuje, co hráč dělá
+- [x] 4.4 Hudba podle situace, jiný zvuk v každém sektoru
+- [x] 4.5 Operátoři s vlastní schopností, boti s povahou
+- [x] 4.6 Denní výzva a vzhled figurek za nálezy
+- [x] 4.7 Konec hry ukáže nejlepší tah a nové nálezy
 
 ## Závěrečná kontrola
 
